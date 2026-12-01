@@ -1,0 +1,8 @@
+{
+  "place": "right",
+  "size": 320,
+  "title": "mate",
+  "palette": [
+    { "title": "mate agents", "command": "mod.open", "args": { "name": "mate-agents" }, "words": "mate sessions changes stage" }
+  ]
+}
