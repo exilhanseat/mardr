@@ -5,7 +5,7 @@ import { test } from "node:test";
 
 import { createHc } from "../src/hc.js";
 import { createMate } from "../src/mate.js";
-import { OWNER_LABEL, SESSION_LABEL, onSessionEnd, onSessionStart, readEvent } from "../src/hooks/session.js";
+import { CHANGE_LABEL, OWNER_LABEL, SESSION_LABEL, onSessionEnd, onSessionStart, readEvent } from "../src/hooks/session.js";
 import { fakeRunner } from "./helpers.js";
 
 /** @param {Record<string, Partial<import("../src/run.js").RunResult>>} answers */
@@ -103,4 +103,13 @@ test("hook entry exits 0 outside Herdr and with a broken hc", () => {
     env: { PATH: process.env.PATH, HC_TERMINAL_ID: "t7", MATE_HERDR_HC_BIN: "no-such-hc", MATE_HERDR_MATE_BIN: "no-such-mate" },
   });
   assert.equal(broken.status, 0);
+});
+
+test("start labels the change mate knows for the session", async () => {
+  const { fake, deps: d } = deps({
+    "mate session list": { ok: true, code: 0, stdout: '[{"id":"s1","runtime":"claude","cwd":"/repo","change":"add-x"}]' },
+    "hc label": { ok: true, code: 0 },
+  });
+  await onSessionStart(event, d);
+  assert.deepEqual(lines(fake.calls).at(-1), `hc label t7 ${SESSION_LABEL}=s1 ${CHANGE_LABEL}=add-x`);
 });

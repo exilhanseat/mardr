@@ -5,7 +5,8 @@ Herdr terminals. Herdr is optional: without it the plugin does nothing.
 
 - **Session hooks.** When an agent session starts inside a Herdr terminal (`HC_TERMINAL_ID` set),
   the plugin registers it with `mate session add` (unless mate already tracks it) and labels the
-  terminal `mate.session=<id>`. On session end it removes only the sessions it registered.
+  terminal `mate.session=<id>` (and `mate.change=<change>` when mate already knows the session's
+  change). On session end it removes only the sessions it registered.
   Outside Herdr the hooks do nothing, and they never block a session.
 - **`mate-agents` panel.** A Herdr mod listing every agent that has a mate session, with its project, mate change, stage
   and status. It refreshes every 4 s while the window is active. Click a row to focus that
@@ -27,6 +28,27 @@ mate cap herdr install-mod     # copies the panel to ~/.config/herdr-app/mods/ma
 
 `install-mod` honours `HERDR_APP_HOME` and accepts `--json`. Open the panel from Herdr's command
 palette ("mate agents"), or place it in a layout.
+
+## Open a change at a stage
+
+```sh
+mate cap herdr open <change> [--stage <stage>] [--json]
+```
+
+Gives the change's agent the stage's skill (`--stage apply` → `/mate-apply-change <change>`).
+Without `--stage` it takes the stage from `mate workflow next <change>`; a review stage, which no
+skill runs, asks for `--stage`. Stages: `clarify-intent`, `explore`, `propose`, `apply`,
+`inspect-outcome`, `refine-code`, `submit`, `publish`.
+
+- **Reuse.** A live agent terminal labelled `mate.change=<change>` gets the invocation via
+  `hc send` when idle; when it is working, the command exits non-zero and sends nothing.
+- **Open.** Otherwise it starts `claude` with `hc run --bg` in the change's working repository,
+  labelled `mate.change=<change>`, in a new tab named `<change>` in the calling terminal's space
+  (outside Herdr: the shown space).
+
+`--json` prints `{"change","stage","terminal","action"}` (`action`: `opened` or `reused`), or an
+`error` field on failure. Needs Herdr (`hc`, a running herdr-core and `herdr-app`); other mate
+commands are unaffected without it.
 
 ## What the panel shows
 
