@@ -5,7 +5,7 @@ import { test } from "node:test";
 
 import { createHc } from "../src/hc.js";
 import { createMate } from "../src/mate.js";
-import { CHANGE_LABEL, OWNER_LABEL, SESSION_LABEL, onSessionEnd, onSessionStart, readEvent } from "../src/hooks/session.js";
+import { CHANGE_LABEL, OWNER_LABEL, SESSION_LABEL, onSessionEnd, onSessionStart, onStop, readEvent } from "../src/hooks/session.js";
 import { fakeRunner } from "./helpers.js";
 
 /** @param {Record<string, Partial<import("../src/run.js").RunResult>>} answers */
@@ -112,4 +112,44 @@ test("start labels the change mate knows for the session", async () => {
   });
   await onSessionStart(event, d);
   assert.deepEqual(lines(fake.calls).at(-1), `hc label t7 ${SESSION_LABEL}=s1 ${CHANGE_LABEL}=add-x`);
+});
+
+test("stop labels a change mate attributed after start", async () => {
+  const { fake, deps: d } = deps({
+    "mate session list": { ok: true, code: 0, stdout: '[{"id":"s1","runtime":"claude","cwd":"/repo","change":"add-x"}]' },
+    "hc get t7": { ok: true, code: 0, stdout: JSON.stringify({ labels: { [SESSION_LABEL]: "s1" } }) },
+    "hc label": { ok: true, code: 0 },
+  });
+  assert.deepEqual(await onStop(event, d), { labelled: true });
+  assert.deepEqual(lines(fake.calls), ["mate session list --json", "hc get t7 --json", `hc label t7 ${CHANGE_LABEL}=add-x`]);
+});
+
+test("stop sets no label when it already names the change", async () => {
+  const { fake, deps: d } = deps({
+    "mate session list": { ok: true, code: 0, stdout: '[{"id":"s1","runtime":"claude","cwd":"/repo","change":"add-x"}]' },
+    "hc get t7": { ok: true, code: 0, stdout: JSON.stringify({ labels: { [CHANGE_LABEL]: "add-x" } }) },
+  });
+  assert.deepEqual(await onStop(event, d), { labelled: false });
+  assert.ok(!lines(fake.calls).some((l) => l.startsWith("hc label")));
+});
+
+test("stop leaves labels alone for a session without a change", async () => {
+  const { fake, deps: d } = deps({ "mate session list": { ok: true, code: 0, stdout: '[{"id":"s1","runtime":"claude","cwd":"/repo"}]' } });
+  assert.deepEqual(await onStop(event, d), { labelled: false });
+  assert.deepEqual(lines(fake.calls), ["mate session list --json"]);
+});
+
+test("stop outside Herdr makes no calls", async () => {
+  const { fake, deps: d } = deps({});
+  assert.equal(await onStop({ ...event, terminal: undefined }, d), null);
+  assert.equal(fake.calls.length, 0);
+});
+
+test("stop survives failing mate and hc", async () => {
+  const { deps: none } = deps({});
+  assert.deepEqual(await onStop(event, none), { labelled: false });
+  const { deps: noHc } = deps({
+    "mate session list": { ok: true, code: 0, stdout: '[{"id":"s1","runtime":"claude","cwd":"/repo","change":"add-x"}]' },
+  });
+  assert.deepEqual(await onStop(event, noHc), { labelled: false });
 });

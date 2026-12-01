@@ -23,6 +23,14 @@ test("runProgram times out", async () => {
   assert.match(result.stderr, /timed out/);
 });
 
+test("runProgram streams stderr chunks to onStderr", async () => {
+  /** @type {string[]} */
+  const chunks = [];
+  const result = await runProgram(process.execPath, ["-e", "process.stderr.write('progress')"], { onStderr: (c) => chunks.push(c) });
+  assert.equal(chunks.join(""), "progress");
+  assert.equal(result.stderr, "progress");
+});
+
 test("parseJson returns null on bad input", () => {
   assert.equal(parseJson("{"), null);
   assert.deepEqual(parseJson("[1]"), [1]);

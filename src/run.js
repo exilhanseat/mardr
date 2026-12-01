@@ -9,7 +9,14 @@ import { spawn } from "node:child_process";
  */
 
 /**
- * @typedef {(command: string, args: string[], options?: { timeoutMs?: number, cwd?: string }) => Promise<RunResult>} Runner
+ * @typedef {object} RunOptions
+ * @property {number} [timeoutMs]
+ * @property {string} [cwd]
+ * @property {(chunk: string) => void} [onStderr] Called with each stderr chunk as it arrives.
+ */
+
+/**
+ * @typedef {(command: string, args: string[], options?: RunOptions) => Promise<RunResult>} Runner
  */
 
 /**
@@ -17,7 +24,7 @@ import { spawn } from "node:child_process";
  * @type {Runner}
  */
 export function runProgram(command, args, options = {}) {
-  const { timeoutMs = 5000, cwd } = options;
+  const { timeoutMs = 5000, cwd, onStderr } = options;
   return new Promise((resolve) => {
     let stdout = "";
     let stderr = "";
@@ -41,7 +48,10 @@ export function runProgram(command, args, options = {}) {
       finish({ ok: false, code: null, stdout, stderr: `${command} timed out after ${timeoutMs} ms` });
     }, timeoutMs);
     child.stdout.on("data", (chunk) => (stdout += chunk));
-    child.stderr.on("data", (chunk) => (stderr += chunk));
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+      onStderr?.(String(chunk));
+    });
     child.on("error", (error) => finish({ ok: false, code: null, stdout, stderr: error.message }));
     child.on("close", (code) => finish({ ok: code === 0, code, stdout, stderr }));
   });

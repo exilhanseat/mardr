@@ -6,8 +6,10 @@ Herdr terminals. Herdr is optional: without it the plugin does nothing.
 - **Session hooks.** When an agent session starts inside a Herdr terminal (`HC_TERMINAL_ID` set),
   the plugin registers it with `mate session add` (unless mate already tracks it) and labels the
   terminal `mate.session=<id>` (and `mate.change=<change>` when mate already knows the session's
-  change). On session end it removes only the sessions it registered.
-  Outside Herdr the hooks do nothing, and they never block a session.
+  change). After each turn (`Stop`) it sets `mate.change` once mate has attributed the session
+  to a change, so `open` finds that agent; it never clears the label. On session end it removes
+  only the sessions it registered. Outside Herdr the hooks do nothing, and they never block a
+  session.
 - **`mate-agents` panel.** A Herdr mod listing every agent that has a mate session, with its project, mate change, stage
   and status. It refreshes every 4 s while the window is active. Click a row to focus that
   agent's terminal.
@@ -23,6 +25,7 @@ mate plugin install "mate-plugin-herdr@file:/path/to/mardr"
 npm_config_allow_git=root mate plugin install "mate-plugin-herdr@github:exilhanseat/mardr"
 
 mate wrap                      # projects the hooks into this repository's .claude settings
+                               # rerun install + wrap after upgrading, to pick up new hooks
 mate cap herdr install-mod     # copies the panel to ~/.config/herdr-app/mods/mate-agents
 ```
 
@@ -32,7 +35,7 @@ palette ("mate agents"), or place it in a layout.
 ## Open a change at a stage
 
 ```sh
-mate cap herdr open <change> [--stage <stage>] [--json]
+mate cap herdr open <change> [--stage <stage>] [--here] [--json]
 ```
 
 Gives the change's agent the stage's skill (`--stage apply` → `/mate-apply-change <change>`).
@@ -42,12 +45,17 @@ skill runs, asks for `--stage`. Stages: `clarify-intent`, `explore`, `propose`, 
 
 - **Reuse.** A live agent terminal labelled `mate.change=<change>` gets the invocation via
   `hc send` when idle; when it is working, the command exits non-zero and sends nothing.
-- **Open.** Otherwise it starts `claude` with `hc run --bg` in the change's working repository,
-  labelled `mate.change=<change>`, in a new tab named `<change>` in the calling terminal's space
-  (outside Herdr: the shown space).
+- **Open.** Otherwise it starts `claude` with `hc run --bg` (with the caller's `PATH`, so its
+  hooks find mate), labelled `mate.change=<change>`, in a new tab named `<change>` in the calling
+  terminal's space (outside Herdr: the shown space). The agent starts in the change's own
+  worktree, created or reused with `mate working worktree --change <change>`, so parallel changes
+  never share a checkout. The first open may wait for the worktree's install. If the worktree
+  can't be set up, `open` fails with mate's reason and starts nothing.
+- **`--here`** starts a new agent in the shared working repository checkout instead, without a
+  worktree. Reuse ignores it.
 
-`--json` prints `{"change","stage","terminal","action"}` (`action`: `opened` or `reused`), or an
-`error` field on failure. Needs Herdr (`hc`, a running herdr-core and `herdr-app`); other mate
+`--json` prints `{"change","stage","terminal","action"}` (`action`: `opened` or `reused`), plus
+`path` (where the agent started) when `opened`, or an `error` field on failure. Needs Herdr (`hc`, a running herdr-core and `herdr-app`); other mate
 commands are unaffected without it.
 
 ## What the panel shows

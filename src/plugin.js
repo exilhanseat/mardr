@@ -12,7 +12,7 @@ const HOOK_ENTRY = fileURLToPath(new URL("./hooks/entry.js", import.meta.url));
 const quote = (value) => `'${value.replaceAll("'", `'\\''`)}'`;
 
 /**
- * @param {"start" | "end"} kind
+ * @param {"start" | "end" | "stop"} kind
  * @param {string} [entry]
  */
 export function hookCommand(kind, entry = HOOK_ENTRY) {
@@ -20,7 +20,8 @@ export function hookCommand(kind, entry = HOOK_ENTRY) {
 }
 
 /**
- * Claude hook groups: register on SessionStart, clean up on SessionEnd.
+ * Claude hook groups: register on SessionStart, clean up on SessionEnd, keep
+ * `mate.change` current on Stop.
  * @param {string} [entry]
  */
 export function hookGroups(entry) {
@@ -34,6 +35,11 @@ export function hookGroups(entry) {
       event: "SessionEnd",
       marker: HOOK_MARKER,
       group: { hooks: [{ type: "command", command: hookCommand("end", entry), timeout: 20 }] },
+    },
+    {
+      event: "Stop",
+      marker: HOOK_MARKER,
+      group: { hooks: [{ type: "command", command: hookCommand("stop", entry), timeout: 20 }] },
     },
   ];
 }
