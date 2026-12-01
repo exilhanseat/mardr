@@ -1,9 +1,9 @@
-// Herdr agents with their mate project, change and stage. Click a row to focus its terminal.
+// Herdr agents that have a mate session, with their project, change and stage. Click a row to focus its terminal.
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { agents, terminals, exec, run, theme, readTextFile, window } from "herdr";
-import { buildRows, parseSessions, parseStage, resolveMate, staleChanges, RESOLVE_SCRIPT, SESSION_POLL_MS } from "./model.js";
+import { buildRows, mateRows, parseSessions, parseStage, resolveMate, staleChanges, RESOLVE_SCRIPT, SESSION_POLL_MS } from "./model.js";
 
 export default class MateAgents extends View {
   init(_props, cx) {
@@ -82,7 +82,7 @@ export default class MateAgents extends View {
   }
 
   row(t, r) {
-    const detail = r.change ? [r.change, r.stage].filter(Boolean).join(" · ") : r.tracked ? "no change yet" : "not tracked by mate";
+    const detail = r.change ? [r.change, r.stage].filter(Boolean).join(" · ") : "no change yet";
     return h_flex()
       .id(`mate-${r.address}`)
       .mx(6)
@@ -107,13 +107,13 @@ export default class MateAgents extends View {
 
   render(_cx) {
     const t = theme();
-    const rows = buildRows(agents(), terminals(), this.sessions, this.stages);
+    const rows = mateRows(buildRows(agents(), terminals(), this.sessions, this.stages));
     const list = v_flex().size_full().py(6).gap(2).bg(t.background);
     list.child(div().px(14).pb(4).text_size(11).text_color(t.dim).child("mate agents"));
     if (this.mateError) {
       list.child(div().mx(6).px(8).py(4).rounded(6).bg(t.blocked + "1a").text_size(11).text_color(t.muted).child(`mate unavailable: ${this.mateError}`));
     }
-    if (rows.length === 0) list.child(div().px(14).py(6).text_size(12).text_color(t.dim).child("No agents running"));
+    if (rows.length === 0 && !this.mateError) list.child(div().px(14).py(6).text_size(12).text_color(t.dim).child("No mate sessions running"));
     for (const r of rows) list.child(this.row(t, r));
     return list;
   }

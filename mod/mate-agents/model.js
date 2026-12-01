@@ -41,6 +41,16 @@ export function buildRows(agents, terminals, sessions, stages) {
 }
 
 /**
+ * Only agents with a mate session; the panel hides the rest.
+ * @template {{ tracked: boolean }} R
+ * @param {R[]} rows
+ * @returns {R[]}
+ */
+export function mateRows(rows) {
+  return rows.filter((row) => row.tracked);
+}
+
+/**
  * Changes whose stage is missing or older than the TTL, each with a cwd to ask
  * `mate workflow next` from.
  * @param {Iterable<{ cwd: string, change?: string }>} sessions

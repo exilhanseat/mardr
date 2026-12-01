@@ -7,7 +7,7 @@ Herdr terminals. Herdr is optional: without it the plugin does nothing.
   the plugin registers it with `mate session add` (unless mate already tracks it) and labels the
   terminal `mate.session=<id>`. On session end it removes only the sessions it registered.
   Outside Herdr the hooks do nothing, and they never block a session.
-- **`mate-agents` panel.** A Herdr mod listing every agent with its project, mate change, stage
+- **`mate-agents` panel.** A Herdr mod listing every agent that has a mate session, with its project, mate change, stage
   and status. It refreshes every 4 s while the window is active. Click a row to focus that
   agent's terminal.
 
@@ -37,9 +37,9 @@ palette ("mate agents"), or place it in a layout.
 | stage   | `stage` of `mate workflow next <change> --json` (cached 15 s) |
 | status  | Herdr's live agent status                                     |
 
-A session's change is attributed by mate itself when a mate command that names a change
-(for example `mate artifact link`) runs inside the session. Agents without a `mate.session`
-label show as "not tracked by mate".
+Only agents with a mate session are listed. A session's change is attributed by mate itself
+when a mate command that names a change (for example `mate artifact link`) runs inside the
+session; until then its row says "no change yet".
 
 The panel finds `node` and `mate` once through your login shell, because Herdr's own `PATH` often
 lacks version-manager folders such as nvm.

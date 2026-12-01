@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { baseName, buildRows, parseSessions, parseStage, resolveMate, staleChanges } from "../mod/mate-agents/model.js";
+import { baseName, buildRows, mateRows, parseSessions, parseStage, resolveMate, staleChanges } from "../mod/mate-agents/model.js";
 
 const agents = [
   { address: "t7", pane: "p1", status: "working" },
@@ -61,4 +61,10 @@ test("resolveMate runs a JS mate through the resolved node", () => {
   assert.deepEqual(resolveMate(out, () => "#!/usr/bin/env node"), { command: "/n/node", prefix: ["/n/mate"] });
   assert.deepEqual(resolveMate(out, () => "\u007fELF"), { command: "/n/mate", prefix: [] });
   assert.equal(resolveMate("MATE_HERDR_NODE=/n/node\nMATE_HERDR_MATE=\n", () => null), null);
+});
+
+test("mateRows keeps only agents with a mate session", () => {
+  const sessions = new Map([["s1", { id: "s1", cwd: "/dev/mardr" }]]);
+  assert.deepEqual(mateRows(buildRows(agents, terminals, sessions, new Map())).map((r) => r.address), ["t7"]);
+  assert.deepEqual(mateRows(buildRows(agents, terminals, null, new Map())), []);
 });
