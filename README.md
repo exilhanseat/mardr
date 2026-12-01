@@ -18,8 +18,8 @@ From a linked working repository of your companion:
 ```sh
 # from a local checkout
 mate plugin install "mate-plugin-herdr@file:/path/to/mardr"
-# or from GitHub
-mate plugin install "mate-plugin-herdr@github:exilhanseat/mardr"
+# or from GitHub (npm 12 blocks git packages by default; allow them for this install)
+npm_config_allow_git=root mate plugin install "mate-plugin-herdr@github:exilhanseat/mardr"
 
 mate wrap                      # projects the hooks into this repository's .claude settings
 mate cap herdr install-mod     # copies the panel to ~/.config/herdr-app/mods/mate-agents
