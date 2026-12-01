@@ -1,0 +1,34 @@
+{
+  "name": "mate-plugin-herdr",
+  "version": "0.1.0",
+  "description": "Opt-in mate plugin connecting mate sessions with Herdr terminals.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./src/plugin.js",
+  "exports": {
+    ".": "./src/plugin.js"
+  },
+  "files": [
+    "src/",
+    "mod/"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/exilhanseat/mardr.git"
+  },
+  "mate": {
+    "pluginApiVersion": 1
+  },
+  "scripts": {
+    "test": "node --test \"test/**/*.test.js\"",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "check": "npm run typecheck && npm test"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0"
+  }
+}
