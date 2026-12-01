@@ -96,7 +96,7 @@ test("first open with an explicit stage starts the agent in the change's worktre
     "hc get t1 --json",
     "mate session context --repo /repo --json",
     "mate working worktree --change add-x --json",
-    `hc run --bg --json --no-parent --cwd /wt/add-x --label mate.change=add-x --label herdr.space=${SPACE} --label herdr.tab=${TAB} -- claude /mate-apply-change add-x`,
+    `hc run --bg --json --no-parent --cwd /wt/add-x --label mate.change=add-x --label mate.opened=1 --label herdr.space=${SPACE} --label herdr.tab=${TAB} -- claude /mate-apply-change add-x`,
     `herdr-app do tab.rename --id ${TAB} --name add-x`,
   ]);
 });
@@ -157,7 +157,7 @@ test("an idle agent with the change label gets the invocation; no new terminal",
   const result = await openChange({ change: "add-x", stage: "apply" }, deps);
   assert.deepEqual(result, { ok: true, change: "add-x", stage: "apply", terminal: "t7", action: "reused", warnings: [] });
   assert.equal(lines(fake.calls).at(-1), "hc send t7 /mate-apply-change add-x --json");
-  assert.ok(!lines(fake.calls).some((l) => l.startsWith("hc run")));
+  assert.ok(!lines(fake.calls).some((l) => l.startsWith("hc run") || l.includes("mate.opened")));
 });
 
 test("a busy agent with the change label is named and nothing is sent", async () => {

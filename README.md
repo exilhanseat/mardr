@@ -12,7 +12,9 @@ Herdr terminals. Herdr is optional: without it the plugin does nothing.
   session.
 - **`mate-agents` panel.** A Herdr mod listing every agent that has a mate session, with its project, mate change, stage
   and status. It refreshes every 4 s while the window is active. Click a row to focus that
-  agent's terminal.
+  agent's terminal. It also sets a Dock badge, posts stage toasts, orders agent navigation, keeps
+  tabs `open` started named after their stage and lists submitted changes awaiting publication
+  (see [What the panel shows](#what-the-panel-shows)).
 
 ## Install
 
@@ -46,11 +48,12 @@ skill runs, asks for `--stage`. Stages: `clarify-intent`, `explore`, `propose`, 
 - **Reuse.** A live agent terminal labelled `mate.change=<change>` gets the invocation via
   `hc send` when idle; when it is working, the command exits non-zero and sends nothing.
 - **Open.** Otherwise it starts `claude` with `hc run --bg` (with the caller's `PATH`, so its
-  hooks find mate), labelled `mate.change=<change>`, in a new tab named `<change>` in the calling
+  hooks find mate), labelled `mate.change=<change>` and `mate.opened=1`, in a new tab named `<change>` in the calling
   terminal's space (outside Herdr: the shown space). The agent starts in the change's own
   worktree, created or reused with `mate working worktree --change <change>`, so parallel changes
   never share a checkout. The first open may wait for the worktree's install. If the worktree
   can't be set up, `open` fails with mate's reason and starts nothing.
+  The `mate.opened` label lets the panel keep that tab's name and settled state; reuse never adds it.
 - **`--here`** starts a new agent in the shared working repository checkout instead, without a
   worktree. Reuse ignores it.
 
@@ -70,6 +73,30 @@ commands are unaffected without it.
 Only agents with a mate session are listed. A session's change is attributed by mate itself
 when a mate command that names a change (for example `mate artifact link`) runs inside the
 session; until then its row says "no change yet".
+
+Besides the list, while the mod runs:
+
+- **Dock badge.** The number of mate agents whose Herdr status is `blocked` or `done`; cleared
+  at zero or when mate is unavailable. Agents without a mate session don't count.
+- **Stage toasts.** When a change's stage moves (`add-x: apply → submit`), a notification whose
+  click focuses that change's agent. No toast on the first read or for blocked/done (Herdr posts
+  those itself).
+- **Agent order.** `agent.next`/`agent.prev` visit blocked mate agents first, then by Delivery
+  Path stage, agents without a stage last.
+- **Tab upkeep.** Only tabs holding a terminal labelled `mate.opened` (started by `open`): named
+  `<change> · <stage>`, and settled once when the stage becomes `submit` or `publish`. Showing
+  the tab again keeps it shown while the stage stays. Tabs opened by hand, or by `open` before
+  this label existed, are left alone.
+- **Delivery section.** Submitted groups from `mate artifact pending --json --no-merge-check`,
+  run in each mate session's folder about once a minute while the window is active, or on the
+  section's ↻. Each group shows its changes and whether it is publishable or waiting for its
+  merge (`--no-merge-check` keeps it local, so "publishable" can lag; publish re-checks).
+  Clicking a publishable group copies `/mate-publish-artifact <changes>` to the clipboard.
+  Hidden when nothing is submitted.
+
+Effects run only while the mod runs: with the panel closed or the window in the background,
+toasts and tab upkeep pause and the badge keeps its last value. The badge and clipboard copy
+(`pbcopy`) are macOS-only.
 
 The panel finds `node` and `mate` once through your login shell, because Herdr's own `PATH` often
 lacks version-manager folders such as nvm.

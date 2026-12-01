@@ -12,6 +12,8 @@ const USAGE = "usage: mate cap herdr open <change> [--stage <stage>] [--here] [-
 const AGENT = { argv0: "claude", name: "claude-code" };
 /** Statuses in which an agent waits for input. */
 const IDLE = ["idle", "done"];
+/** Marks terminals this command started; the mate-agents mod keeps only their tabs. */
+export const OPENED_LABEL = "mate.opened";
 
 /**
  * @typedef {object} OpenDeps
@@ -123,7 +125,7 @@ export async function openChange({ change, stage: requested, here = false }, dep
   const started = await deps.hc.run({
     argv: [...pathEnv, AGENT.argv0, invocation(resolved.skill, change, AGENT.name)],
     cwd,
-    labels: { [CHANGE_LABEL]: change, "herdr.space": space, "herdr.tab": tab },
+    labels: { [CHANGE_LABEL]: change, [OPENED_LABEL]: "1", "herdr.space": space, "herdr.tab": tab },
   });
   if (!started.ok) return { ok: false, change, stage, error: started.error };
 
