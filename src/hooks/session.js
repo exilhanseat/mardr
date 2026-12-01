@@ -2,6 +2,8 @@
 export const SESSION_LABEL = "mate.session";
 /** Set to the session id only when this plugin registered that session, so SessionEnd removes only its own. */
 export const OWNER_LABEL = "mate.session.owner";
+/** Change the terminal's agent works on; `mate cap herdr open` finds the change's tab by it. */
+export const CHANGE_LABEL = "mate.change";
 
 /**
  * @typedef {object} HookDeps
@@ -40,7 +42,7 @@ export function readEvent(input, env, fallbackCwd) {
 
 /**
  * SessionStart: registers the session in mate unless already listed, then
- * labels its Herdr terminal. Outside Herdr it does nothing. Never throws.
+ * labels its Herdr terminal, with its change when mate knows it. Outside Herdr it does nothing. Never throws.
  * @param {HookEvent} event
  * @param {HookDeps} deps
  * @returns {Promise<{ registered: boolean, labelled: boolean } | null>} null outside Herdr.
@@ -51,9 +53,10 @@ export async function onSessionStart(event, deps) {
   let registered = false;
   try {
     const sessions = await deps.mate.listSessions();
+    const listed = sessions?.find((session) => session.id === event.sessionId);
     if (sessions === null) {
       log("mate session list failed; not registering");
-    } else if (!sessions.some((session) => session.id === event.sessionId)) {
+    } else if (!listed) {
       registered = await deps.mate.addSession({ id: event.sessionId, cwd: event.cwd, origin: event.origin });
       if (!registered) log("mate session add failed");
     }
@@ -61,6 +64,7 @@ export async function onSessionStart(event, deps) {
     const labels = { [SESSION_LABEL]: event.sessionId };
     // Already registered by someone else: leave any owner label as it is.
     if (registered) labels[OWNER_LABEL] = event.sessionId;
+    if (listed?.change) labels[CHANGE_LABEL] = listed.change;
     const labelled = await deps.hc.label(event.terminal, labels);
     if (!labelled) log("hc label failed");
     return { registered, labelled };

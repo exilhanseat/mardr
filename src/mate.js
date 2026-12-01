@@ -57,6 +57,39 @@ export function createMate(run = runProgram) {
       const result = await run(MATE, ["session", "remove", id, "--json"]);
       return result.ok;
     },
+
+    /**
+     * `mate workflow steps <stage> --json`, parsed also on a non-zero exit (unknown stage).
+     * @param {string} stage
+     * @returns {Promise<unknown>} null when mate did not answer with JSON.
+     */
+    async workflowSteps(stage) {
+      const result = await run(MATE, ["workflow", "steps", stage, "--json"], { timeoutMs: 10000 });
+      return parseJson(result.stdout);
+    },
+
+    /**
+     * `mate workflow next <change> --json`.
+     * @param {string} change
+     * @returns {Promise<{ ok?: boolean, stage?: string, problems?: { message?: string }[] } | null>}
+     */
+    async workflowNext(change) {
+      const result = await run(MATE, ["workflow", "next", change, "--json"], { timeoutMs: 10000 });
+      const parsed = parseJson(result.stdout);
+      return parsed && typeof parsed === "object" ? parsed : null;
+    },
+
+    /**
+     * Working Repository root for a directory, from `mate session context`.
+     * @param {string} dir
+     * @returns {Promise<string | null>}
+     */
+    async repositoryPath(dir) {
+      const result = await run(MATE, ["session", "context", "--repo", dir, "--json"], { timeoutMs: 10000 });
+      if (!result.ok) return null;
+      const parsed = /** @type {{ repositoryPath?: unknown } | null} */ (parseJson(result.stdout));
+      return typeof parsed?.repositoryPath === "string" && parsed.repositoryPath ? parsed.repositoryPath : null;
+    },
   };
 }
 

@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
 
 import { runInstallMod } from "./commands/install-mod.js";
+import { runOpen } from "./commands/open.js";
 
 /** Command substring marking this plugin's hook groups as Mate-managed. */
 export const HOOK_MARKER = "--mate-herdr-hook";
@@ -47,7 +48,7 @@ export default function createPlugin(_config, _host) {
     id: "herdr",
     kind: /** @type {const} */ ("capability"),
     label: "Herdr",
-    description: "Shows mate sessions in Herdr: registers Herdr agents and ships the mate-agents panel.",
+    description: "Shows mate sessions in Herdr: registers Herdr agents, opens one tab per change and ships the mate-agents panel.",
     defaultSelected: false,
     // A framework.yaml declaration activates dynamic plugins; mate overrides this.
     isEnabled: () => true,
@@ -61,6 +62,11 @@ export default function createPlugin(_config, _host) {
         name: "install-mod",
         description: "Install the mate-agents panel into Herdr (~/.config/herdr-app/mods/mate-agents).",
         run: (/** @type {string[]} */ argv) => runInstallMod(argv),
+      },
+      {
+        name: "open",
+        description: "Open or reuse the change's Herdr tab and start its agent at a mate stage.",
+        run: (/** @type {string[]} */ argv) => runOpen(argv),
       },
     ],
   };

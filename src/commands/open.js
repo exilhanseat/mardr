@@ -1,0 +1,189 @@
+import { randomBytes } from "node:crypto";
+
+import { createHc } from "../hc.js";
+import { createHerdrApp } from "../herdr-app.js";
+import { CHANGE_LABEL } from "../hooks/session.js";
+import { createMate } from "../mate.js";
+import { invocation, stageSkill } from "../stages.js";
+
+const USAGE = "usage: mate cap herdr open <change> [--stage <stage>] [--json]";
+/** Agent started in a new tab. */
+const AGENT = { argv0: "claude", name: "claude-code" };
+/** Statuses in which an agent waits for input. */
+const IDLE = ["idle", "done"];
+
+/**
+ * @typedef {object} OpenDeps
+ * @property {import("../mate.js").Mate} mate
+ * @property {import("../hc.js").Hc} hc
+ * @property {import("../herdr-app.js").HerdrApp} herdrApp
+ * @property {NodeJS.ProcessEnv} env
+ * @property {string} cwd
+ * @property {() => string} [newTabId]
+ * @property {(ms: number) => Promise<void>} [sleep]
+ */
+
+/**
+ * @typedef {{ ok: true, change: string, stage: string, terminal: string, action: "reused" | "opened", warnings: string[] }
+ *   | { ok: false, change?: string, stage?: string, terminal?: string, error: string }} OpenResult
+ */
+
+/**
+ * @param {string[]} argv
+ * @returns {{ ok: true, change: string, stage?: string, json: boolean } | { ok: false, json: boolean, error: string }}
+ */
+export function parseOpenArgs(argv) {
+  const json = argv.includes("--json");
+  /** @type {string | undefined} */
+  let change;
+  /** @type {string | undefined} */
+  let stage;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--json") continue;
+    if (arg === "--stage" || arg.startsWith("--stage=")) {
+      const value = arg === "--stage" ? argv[++i] : arg.slice("--stage=".length);
+      if (!value || value.startsWith("-")) return { ok: false, json, error: `--stage needs a value; ${USAGE}` };
+      stage = value;
+    } else if (arg.startsWith("-")) {
+      return { ok: false, json, error: `unknown argument: ${arg}; ${USAGE}` };
+    } else if (change === undefined) {
+      change = arg;
+    } else {
+      return { ok: false, json, error: `unexpected argument: ${arg}; ${USAGE}` };
+    }
+  }
+  if (!change) return { ok: false, json, error: `a change is required; ${USAGE}` };
+  return { ok: true, change, stage, json };
+}
+
+/**
+ * Opens or reuses the change's Herdr tab and gives its agent the stage's skill invocation.
+ * @param {{ change: string, stage?: string }} request
+ * @param {OpenDeps} deps
+ * @returns {Promise<OpenResult>}
+ */
+export async function openChange({ change, stage: requested }, deps) {
+  const existing = await deps.hc.list({ [CHANGE_LABEL]: change });
+  if (existing === null) {
+    return { ok: false, change, error: "Herdr is needed: hc is missing or herdr-core is not running." };
+  }
+
+  let stage = requested;
+  if (!stage) {
+    const next = await deps.mate.workflowNext(change);
+    if (!next?.ok || typeof next.stage !== "string") {
+      const reason = next?.problems?.map((p) => p.message).find(Boolean) ?? "mate workflow next failed";
+      return { ok: false, change, error: `no stage for ${change}: ${reason}` };
+    }
+    stage = next.stage;
+  }
+  const resolved = stageSkill(stage, await deps.mate.workflowSteps(stage));
+  if (!resolved.ok) {
+    const error = requested ? resolved.error : `${change} is at stage ${stage}, which no skill runs; pass --stage <stage>`;
+    return { ok: false, change, stage, error };
+  }
+
+  const agents = existing.filter((t) => t.state === "live" && typeof t.status === "string");
+  if (agents.length > 0) {
+    const idle = agents.find((t) => IDLE.includes(/** @type {string} */ (t.status)));
+    if (!idle) {
+      const busy = agents[0];
+      return { ok: false, change, stage, terminal: busy.address, error: `agent in ${busy.address} is ${busy.status}; nothing sent` };
+    }
+    const sent = await deps.hc.send(idle.address, invocation(resolved.skill, change, idle.agent));
+    if (!sent) return { ok: false, change, stage, terminal: idle.address, error: `hc send to ${idle.address} failed` };
+    return { ok: true, change, stage, terminal: idle.address, action: "reused", warnings: [] };
+  }
+
+  const space = await callerSpace(deps);
+  if (!space) {
+    return { ok: false, change, stage, error: "no Herdr space to open the tab in: run it from a Herdr terminal or open Herdr." };
+  }
+  const tab = (deps.newTabId ?? newTabId)();
+  const cwd = (await deps.mate.repositoryPath(deps.cwd)) ?? deps.cwd;
+  const started = await deps.hc.run({
+    argv: [AGENT.argv0, invocation(resolved.skill, change, AGENT.name)],
+    cwd,
+    labels: { [CHANGE_LABEL]: change, "herdr.space": space, "herdr.tab": tab },
+  });
+  if (!started.ok) return { ok: false, change, stage, error: started.error };
+
+  const warnings = [];
+  if (!(await renameTab(deps, tab, change))) warnings.push(`could not name tab ${tab} ${change}`);
+  return { ok: true, change, stage, terminal: started.terminal, action: "opened", warnings };
+}
+
+/**
+ * Space of the calling Herdr terminal, else the shown local space.
+ * @param {OpenDeps} deps
+ */
+async function callerSpace(deps) {
+  const caller = deps.env.HC_TERMINAL_ID;
+  const labels = caller ? await deps.hc.labels(caller) : null;
+  return labels?.["herdr.space"] || (await deps.herdrApp.activeSpace());
+}
+
+/**
+ * Herdr adopts the new terminal asynchronously, so its tab id may be unknown at first.
+ * @param {OpenDeps} deps
+ * @param {string} tab
+ * @param {string} name
+ */
+async function renameTab(deps, tab, name) {
+  const sleep = deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  for (let attempt = 0; attempt < 10; attempt++) {
+    if (await deps.herdrApp.renameTab(tab, name)) return true;
+    await sleep(300);
+  }
+  return false;
+}
+
+/** A tab id Herdr does not know yet, shaped like its own. */
+function newTabId() {
+  return `tb${randomBytes(16).toString("hex")}`;
+}
+
+/**
+ * `mate cap herdr open <change> [--stage <stage>] [--json]`.
+ * @param {string[]} argv
+ * @param {Partial<OpenDeps> & { out?: (text: string) => void, err?: (text: string) => void }} [deps]
+ */
+export async function runOpen(argv, deps = {}) {
+  const out = deps.out ?? ((text) => process.stdout.write(text));
+  const err = deps.err ?? ((text) => process.stderr.write(text));
+  const args = parseOpenArgs(argv);
+  /** @type {OpenResult} */
+  let result;
+  if (!args.ok) {
+    result = { ok: false, error: args.error };
+  } else {
+    try {
+      result = await openChange(args, {
+        mate: deps.mate ?? createMate(),
+        hc: deps.hc ?? createHc(),
+        herdrApp: deps.herdrApp ?? createHerdrApp(),
+        env: deps.env ?? process.env,
+        cwd: deps.cwd ?? process.cwd(),
+        newTabId: deps.newTabId,
+        sleep: deps.sleep,
+      });
+    } catch (error) {
+      result = { ok: false, change: args.change, error: `open failed: ${String(error)}` };
+    }
+  }
+
+  if (!result.ok) {
+    if (args.json) {
+      const { ok: _ok, ...fields } = result;
+      out(`${JSON.stringify(fields)}\n`);
+    }
+    err(`mate-herdr: ${result.error}\n`);
+    process.exitCode = 1;
+    return;
+  }
+  for (const warning of result.warnings) err(`mate-herdr: ${warning}\n`);
+  const { change, stage, terminal, action } = result;
+  if (args.json) out(`${JSON.stringify({ change, stage, terminal, action })}\n`);
+  else out(action === "reused" ? `Sent ${change} at ${stage} to ${terminal} (reused)\n` : `Opened ${change} at ${stage} in ${terminal}\n`);
+}
