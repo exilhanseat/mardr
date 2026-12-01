@@ -20,7 +20,7 @@ test("factory returns the herdr capability with hooks and install-mod", async ()
   assert.deepEqual(plugin.cliCommands.map((c) => c.name), ["install-mod", "open"]);
   const contributions = plugin.getRuntimeContributions();
   const groups = contributions.claude.hookGroups;
-  assert.deepEqual(groups.map((g) => g.event), ["SessionStart", "SessionEnd"]);
+  assert.deepEqual(groups.map((g) => g.event), ["SessionStart", "SessionEnd", "Stop"]);
   for (const g of groups) assert.ok(g.group.hooks[0].command.includes(g.marker));
 });
 

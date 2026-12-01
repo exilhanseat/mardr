@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// Claude hook entry: `node entry.js start|end --mate-herdr-hook`. Always exits 0.
+// Claude hook entry: `node entry.js start|end|stop --mate-herdr-hook`. Always exits 0.
 import { createHc } from "../hc.js";
 import { createMate } from "../mate.js";
-import { onSessionEnd, onSessionStart, readEvent } from "./session.js";
+import { onSessionEnd, onSessionStart, onStop, readEvent } from "./session.js";
 
 /** @returns {Promise<string>} */
 async function readStdin() {
@@ -31,6 +31,7 @@ async function main() {
   };
   if (kind === "start") await onSessionStart(event, deps);
   else if (kind === "end") await onSessionEnd(event, deps);
+  else if (kind === "stop") await onStop(event, deps);
 }
 
 main()

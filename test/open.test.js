@@ -20,6 +20,9 @@ const UNKNOWN_STEPS = {
 };
 const NO_TERMINALS = ok({ terminals: [] });
 const SPACE = "spc1";
+/** @param {object[]} repositories */
+const worktreeAnswer = (repositories, extra = {}) => ok({ workset: "add-x", ok: true, repositories, diagnostics: [], warnings: [], ...extra });
+const WORKTREE = worktreeAnswer([{ repository: "org/repo", checkout: "/repo", path: "/wt/add-x", branch: "workset/add-x", action: "created" }]);
 const TAB = "tbnew";
 
 /**
@@ -27,7 +30,7 @@ const TAB = "tbnew";
  * @param {NodeJS.ProcessEnv} [env]
  */
 function setup(answers, env = { HC_TERMINAL_ID: "t1" }) {
-  const fake = fakeRunner({ [`hc get t1`]: ok({ labels: { "herdr.space": SPACE } }), ...answers });
+  const fake = fakeRunner({ [`hc get t1`]: ok({ labels: { "herdr.space": SPACE } }), "mate working worktree": WORKTREE, ...answers });
   /** @type {import("../src/commands/open.js").OpenDeps} */
   const deps = {
     mate: createMate(fake.run),
@@ -65,30 +68,35 @@ test("invocation uses the agent's skill prefix", () => {
 });
 
 test("parseOpenArgs reads change, stage and json", () => {
-  assert.deepEqual(parseOpenArgs(["add-x", "--stage", "apply", "--json"]), { ok: true, change: "add-x", stage: "apply", json: true });
-  assert.deepEqual(parseOpenArgs(["--stage=submit", "add-x"]), { ok: true, change: "add-x", stage: "submit", json: false });
+  assert.deepEqual(parseOpenArgs(["add-x", "--stage", "apply", "--json"]), { ok: true, change: "add-x", stage: "apply", here: false, json: true });
+  assert.deepEqual(parseOpenArgs(["--stage=submit", "add-x", "--here"]), { ok: true, change: "add-x", stage: "submit", here: true, json: false });
   assert.equal(parseOpenArgs([]).ok, false);
   assert.equal(parseOpenArgs(["add-x", "--stage"]).ok, false);
   assert.equal(parseOpenArgs(["add-x", "--bogus"]).ok, false);
   assert.equal(parseOpenArgs(["add-x", "add-y"]).ok, false);
 });
 
-test("first open with an explicit stage starts the agent in a new tab named after the change", async () => {
+test("first open with an explicit stage starts the agent in the change's worktree, in a new tab named after the change", async () => {
   const { fake, deps } = setup({
     "hc ls": NO_TERMINALS,
     "mate workflow steps apply": APPLY_STEPS,
     "mate session context": ok({ repositoryPath: "/work/repo" }),
+    "mate working worktree": worktreeAnswer([
+      { repository: "org/other", checkout: "/work/other", path: "/wt/other-add-x" },
+      { repository: "org/repo", checkout: "/work/repo", path: "/wt/add-x" },
+    ]),
     "hc run": ok({ address: "t9" }),
     "herdr-app do tab.rename": ok({ ok: true }),
   });
   const result = await openChange({ change: "add-x", stage: "apply" }, deps);
-  assert.deepEqual(result, { ok: true, change: "add-x", stage: "apply", terminal: "t9", action: "opened", warnings: [] });
+  assert.deepEqual(result, { ok: true, change: "add-x", stage: "apply", terminal: "t9", action: "opened", path: "/wt/add-x", warnings: [] });
   assert.deepEqual(lines(fake.calls), [
     "hc ls --json --label mate.change=add-x",
     "mate workflow steps apply --json",
     "hc get t1 --json",
     "mate session context --repo /repo --json",
-    `hc run --bg --json --no-parent --cwd /work/repo --label mate.change=add-x --label herdr.space=${SPACE} --label herdr.tab=${TAB} -- claude /mate-apply-change add-x`,
+    "mate working worktree --change add-x --json",
+    `hc run --bg --json --no-parent --cwd /wt/add-x --label mate.change=add-x --label herdr.space=${SPACE} --label herdr.tab=${TAB} -- claude /mate-apply-change add-x`,
     `herdr-app do tab.rename --id ${TAB} --name add-x`,
   ]);
 });
@@ -104,6 +112,20 @@ test("stage comes from mate workflow next without --stage", async () => {
   const result = await openChange({ change: "add-x" }, deps);
   assert.equal(result.ok && result.stage, "submit");
   assert.ok(lines(fake.calls).some((l) => l.endsWith("-- claude /mate-submit-change add-x")));
+});
+
+test("a new agent gets the caller's PATH so its hooks find mate", async () => {
+  const { fake, deps } = setup(
+    {
+      "hc ls": NO_TERMINALS,
+      "mate workflow steps apply": APPLY_STEPS,
+      "hc run": ok({ address: "t9" }),
+      "herdr-app do tab.rename": ok({ ok: true }),
+    },
+    { HC_TERMINAL_ID: "t1", PATH: "/nvm/bin:/usr/bin" },
+  );
+  await openChange({ change: "add-x", stage: "apply" }, deps);
+  assert.ok(lines(fake.calls).some((l) => l.endsWith("-- env PATH=/nvm/bin:/usr/bin claude /mate-apply-change add-x")));
 });
 
 test("a workflow stage no skill runs asks for --stage", async () => {
@@ -217,7 +239,7 @@ test("--json prints change, stage, terminal and action", async () => {
     "herdr-app do tab.rename": ok({ ok: true }),
   });
   assert.equal(code, 0);
-  assert.equal(out, '{"change":"add-x","stage":"apply","terminal":"t9","action":"opened"}\n');
+  assert.equal(out, '{"change":"add-x","stage":"apply","terminal":"t9","action":"opened","path":"/wt/add-x"}\n');
 });
 
 test("--json failure carries an error field and exits non-zero", async () => {
@@ -227,4 +249,77 @@ test("--json failure carries an error field and exits non-zero", async () => {
   assert.equal(parsed.change, "add-x");
   assert.match(parsed.error, /Herdr/);
   assert.match(err, /Herdr/);
+});
+
+const OPEN_ANSWERS = {
+  "hc ls": NO_TERMINALS,
+  "mate workflow steps apply": APPLY_STEPS,
+  "hc run": ok({ address: "t9" }),
+  "herdr-app do tab.rename": ok({ ok: true }),
+};
+
+test("a reused worktree is used like a new one", async () => {
+  const { deps } = setup({
+    ...OPEN_ANSWERS,
+    "mate working worktree": worktreeAnswer([{ repository: "org/repo", checkout: "/repo", path: "/wt/add-x", action: "reused" }]),
+  });
+  const result = await openChange({ change: "add-x", stage: "apply" }, deps);
+  assert.equal(result.ok && result.path, "/wt/add-x");
+});
+
+test("--here starts in the shared checkout and runs no worktree", async () => {
+  const { fake, deps } = setup(OPEN_ANSWERS);
+  const result = await openChange({ change: "add-x", stage: "apply", here: true }, deps);
+  assert.equal(result.ok && result.path, "/repo");
+  assert.ok(!lines(fake.calls).some((l) => l.startsWith("mate working worktree")));
+  assert.ok(lines(fake.calls).some((l) => l.includes("--cwd /repo ")));
+});
+
+test("a failed worktree starts nothing and suggests --here", async () => {
+  const { fake, deps } = setup({
+    ...OPEN_ANSWERS,
+    "mate working worktree": { ok: false, code: 1, stdout: JSON.stringify({ ok: false, repositories: [], diagnostics: ["no workset for add-x"] }) },
+  });
+  const result = await openChange({ change: "add-x", stage: "apply" }, deps);
+  assert.equal(result.ok, false);
+  assert.match(!result.ok ? result.error : "", /no workset for add-x; pass --here/);
+  assert.ok(!lines(fake.calls).some((l) => l.startsWith("hc run")));
+});
+
+test("a worktree without an entry for this checkout starts nothing", async () => {
+  const { fake, deps } = setup({
+    ...OPEN_ANSWERS,
+    "mate working worktree": worktreeAnswer([
+      { repository: "org/a", checkout: "/a", path: "/wt/a" },
+      { repository: "org/b", checkout: "/b", path: "/wt/b" },
+    ]),
+  });
+  const result = await openChange({ change: "add-x", stage: "apply" }, deps);
+  assert.match(!result.ok ? result.error : "", /no worktree for \/repo; pass --here/);
+  assert.ok(!lines(fake.calls).some((l) => l.startsWith("hc run")));
+});
+
+test("mate's worktree warnings pass through", async () => {
+  const { deps } = setup({
+    ...OPEN_ANSWERS,
+    "mate working worktree": worktreeAnswer([{ repository: "org/repo", checkout: "/repo", path: "/wt/add-x" }], { warnings: ["install skipped"] }),
+  });
+  const result = await openChange({ change: "add-x", stage: "apply" }, deps);
+  assert.deepEqual(result.ok && result.warnings, ["install skipped"]);
+});
+
+test("reuse with --here runs no worktree and prints no path", async () => {
+  const { out, code } = await cli(["add-x", "--stage", "apply", "--here", "--json"], {
+    "hc ls": ok({ terminals: [{ address: "t7", state: "live", agent: "claude-code", status: "idle" }] }),
+    "mate workflow steps apply": APPLY_STEPS,
+    "hc send": ok({ turn: 3 }),
+  });
+  assert.equal(code, 0);
+  assert.equal(out, '{"change":"add-x","stage":"apply","terminal":"t7","action":"reused"}\n');
+});
+
+test("without --json the worktree setup is announced", async () => {
+  const { err, out } = await cli(["add-x", "--stage", "apply"], OPEN_ANSWERS);
+  assert.match(err, /Setting up worktree for add-x/);
+  assert.equal(out, "Opened add-x at apply in t9 (/wt/add-x)\n");
 });

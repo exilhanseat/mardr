@@ -104,3 +104,28 @@ export async function onSessionEnd(event, deps) {
     return { removed: false, cleared: false };
   }
 }
+
+/**
+ * Stop (once per turn): sets `mate.change` when mate attributed the session to a
+ * change the terminal's label does not name yet. Never clears it. Never throws.
+ * @param {HookEvent} event
+ * @param {HookDeps} deps
+ * @returns {Promise<{ labelled: boolean } | null>} null outside Herdr.
+ */
+export async function onStop(event, deps) {
+  if (!event.terminal) return null;
+  const log = deps.log ?? (() => {});
+  try {
+    const sessions = await deps.mate.listSessions();
+    const change = sessions?.find((session) => session.id === event.sessionId)?.change;
+    if (!change) return { labelled: false };
+    const labels = await deps.hc.labels(event.terminal);
+    if (labels?.[CHANGE_LABEL] === change) return { labelled: false };
+    const labelled = await deps.hc.label(event.terminal, { [CHANGE_LABEL]: change });
+    if (!labelled) log("hc label failed");
+    return { labelled };
+  } catch (error) {
+    log(`stop hook failed: ${String(error)}`);
+    return { labelled: false };
+  }
+}

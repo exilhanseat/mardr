@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import fs from "node:fs/promises";
 
 import { createHc } from "../hc.js";
 import { createHerdrApp } from "../herdr-app.js";
@@ -6,7 +7,7 @@ import { CHANGE_LABEL } from "../hooks/session.js";
 import { createMate } from "../mate.js";
 import { invocation, stageSkill } from "../stages.js";
 
-const USAGE = "usage: mate cap herdr open <change> [--stage <stage>] [--json]";
+const USAGE = "usage: mate cap herdr open <change> [--stage <stage>] [--here] [--json]";
 /** Agent started in a new tab. */
 const AGENT = { argv0: "claude", name: "claude-code" };
 /** Statuses in which an agent waits for input. */
@@ -21,19 +22,21 @@ const IDLE = ["idle", "done"];
  * @property {string} cwd
  * @property {() => string} [newTabId]
  * @property {(ms: number) => Promise<void>} [sleep]
+ * @property {(text: string) => void} [progress] Receives worktree setup progress; omitted with --json.
  */
 
 /**
- * @typedef {{ ok: true, change: string, stage: string, terminal: string, action: "reused" | "opened", warnings: string[] }
+ * @typedef {{ ok: true, change: string, stage: string, terminal: string, action: "reused" | "opened", path?: string, warnings: string[] }
  *   | { ok: false, change?: string, stage?: string, terminal?: string, error: string }} OpenResult
  */
 
 /**
  * @param {string[]} argv
- * @returns {{ ok: true, change: string, stage?: string, json: boolean } | { ok: false, json: boolean, error: string }}
+ * @returns {{ ok: true, change: string, stage?: string, here: boolean, json: boolean } | { ok: false, json: boolean, error: string }}
  */
 export function parseOpenArgs(argv) {
   const json = argv.includes("--json");
+  let here = false;
   /** @type {string | undefined} */
   let change;
   /** @type {string | undefined} */
@@ -41,6 +44,10 @@ export function parseOpenArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--json") continue;
+    if (arg === "--here") {
+      here = true;
+      continue;
+    }
     if (arg === "--stage" || arg.startsWith("--stage=")) {
       const value = arg === "--stage" ? argv[++i] : arg.slice("--stage=".length);
       if (!value || value.startsWith("-")) return { ok: false, json, error: `--stage needs a value; ${USAGE}` };
@@ -54,16 +61,16 @@ export function parseOpenArgs(argv) {
     }
   }
   if (!change) return { ok: false, json, error: `a change is required; ${USAGE}` };
-  return { ok: true, change, stage, json };
+  return { ok: true, change, stage, here, json };
 }
 
 /**
  * Opens or reuses the change's Herdr tab and gives its agent the stage's skill invocation.
- * @param {{ change: string, stage?: string }} request
+ * @param {{ change: string, stage?: string, here?: boolean }} request
  * @param {OpenDeps} deps
  * @returns {Promise<OpenResult>}
  */
-export async function openChange({ change, stage: requested }, deps) {
+export async function openChange({ change, stage: requested, here = false }, deps) {
   const existing = await deps.hc.list({ [CHANGE_LABEL]: change });
   if (existing === null) {
     return { ok: false, change, error: "Herdr is needed: hc is missing or herdr-core is not running." };
@@ -100,18 +107,56 @@ export async function openChange({ change, stage: requested }, deps) {
   if (!space) {
     return { ok: false, change, stage, error: "no Herdr space to open the tab in: run it from a Herdr terminal or open Herdr." };
   }
+  const repository = (await deps.mate.repositoryPath(deps.cwd)) ?? deps.cwd;
+  /** @type {string[]} */
+  const warnings = [];
+  let cwd = repository;
+  if (!here) {
+    const located = await changeWorktree(change, repository, deps);
+    if (!located.ok) return { ok: false, change, stage, error: `${located.error}; pass --here to use the shared checkout` };
+    cwd = located.path;
+    warnings.push(...located.warnings);
+  }
   const tab = (deps.newTabId ?? newTabId)();
-  const cwd = (await deps.mate.repositoryPath(deps.cwd)) ?? deps.cwd;
+  // hc run takes herdr-core's env, whose PATH often lacks nvm; without the caller's PATH the agent's hooks miss mate.
+  const pathEnv = deps.env.PATH ? ["env", `PATH=${deps.env.PATH}`] : [];
   const started = await deps.hc.run({
-    argv: [AGENT.argv0, invocation(resolved.skill, change, AGENT.name)],
+    argv: [...pathEnv, AGENT.argv0, invocation(resolved.skill, change, AGENT.name)],
     cwd,
     labels: { [CHANGE_LABEL]: change, "herdr.space": space, "herdr.tab": tab },
   });
   if (!started.ok) return { ok: false, change, stage, error: started.error };
 
-  const warnings = [];
   if (!(await renameTab(deps, tab, change))) warnings.push(`could not name tab ${tab} ${change}`);
-  return { ok: true, change, stage, terminal: started.terminal, action: "opened", warnings };
+  return { ok: true, change, stage, terminal: started.terminal, action: "opened", path: cwd, warnings };
+}
+
+/**
+ * Path of the change's worktree for the Working Repository, created or reused by mate.
+ * @param {string} change
+ * @param {string} repository Working Repository checkout.
+ * @param {OpenDeps} deps
+ * @returns {Promise<{ ok: true, path: string, warnings: string[] } | { ok: false, error: string }>}
+ */
+async function changeWorktree(change, repository, deps) {
+  deps.progress?.(`Setting up worktree for ${change}…\n`);
+  const result = await deps.mate.worktree(change, { onStderr: deps.progress });
+  if (!result.ok) return result;
+  const target = await realpath(repository);
+  const entries = result.repositories.filter((r) => typeof r?.path === "string" && r.path);
+  /** @type {typeof entries[number] | undefined} */
+  let entry;
+  for (const candidate of entries) {
+    if (typeof candidate.checkout === "string" && (await realpath(candidate.checkout)) === target) entry = candidate;
+  }
+  if (!entry && result.repositories.length === 1) entry = entries[0];
+  if (!entry) return { ok: false, error: `mate reported no worktree for ${repository}` };
+  return { ok: true, path: entry.path, warnings: result.warnings };
+}
+
+/** @param {string} file */
+async function realpath(file) {
+  return fs.realpath(file).catch(() => file);
 }
 
 /**
@@ -167,6 +212,7 @@ export async function runOpen(argv, deps = {}) {
         cwd: deps.cwd ?? process.cwd(),
         newTabId: deps.newTabId,
         sleep: deps.sleep,
+        progress: args.json ? undefined : (deps.progress ?? err),
       });
     } catch (error) {
       result = { ok: false, change: args.change, error: `open failed: ${String(error)}` };
@@ -183,7 +229,7 @@ export async function runOpen(argv, deps = {}) {
     return;
   }
   for (const warning of result.warnings) err(`mate-herdr: ${warning}\n`);
-  const { change, stage, terminal, action } = result;
-  if (args.json) out(`${JSON.stringify({ change, stage, terminal, action })}\n`);
-  else out(action === "reused" ? `Sent ${change} at ${stage} to ${terminal} (reused)\n` : `Opened ${change} at ${stage} in ${terminal}\n`);
+  const { change, stage, terminal, action, path } = result;
+  if (args.json) out(`${JSON.stringify(action === "opened" ? { change, stage, terminal, action, path } : { change, stage, terminal, action })}\n`);
+  else out(action === "reused" ? `Sent ${change} at ${stage} to ${terminal} (reused)\n` : `Opened ${change} at ${stage} in ${terminal} (${path})\n`);
 }
