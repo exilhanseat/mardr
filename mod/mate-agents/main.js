@@ -158,8 +158,18 @@ export default class MateAgents extends View {
       try {
         const groups = new Map();
         let error = null;
+        let spawnError = null;
+        let ran = 0;
         for (const cwd of cwds) {
-          const result = await this.mate(["artifact", "pending", "--json", "--no-merge-check"], { cwd, timeout: 30000 });
+          let result;
+          try {
+            result = await this.mate(["artifact", "pending", "--json", "--no-merge-check"], { cwd, timeout: 30000 });
+          } catch (e) {
+            // A removed worktree fails the spawn (ENOENT, blamed on node); skip that session's cwd.
+            spawnError = e;
+            continue;
+          }
+          ran++;
           const parsed = result.code === 0 ? parseDelivery(result.stdout) : null;
           if (!parsed) {
             error = (result.stderr || "").trim().split("\n")[0] || "mate artifact pending failed";
@@ -167,6 +177,7 @@ export default class MateAgents extends View {
           }
           for (const group of parsed) groups.set(group.key, group);
         }
+        if (!error && ran === 0 && spawnError) throw spawnError;
         this.delivery = error ? [] : [...groups.values()];
         this.deliveryError = error;
       } catch (error) {
