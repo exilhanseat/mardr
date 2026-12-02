@@ -529,9 +529,12 @@ export default class MateAgents extends View {
     const rows = mateRows(buildRows(agents(), terminals(), this.sessions, this.stages));
     this.since = statusSince(this.since, rows, Date.now());
     this.applyAttention(rows);
-    const list = v_flex().size_full().py(6).gap(2).bg(t.background);
-    list.child(
+    const panel = v_flex().size_full().pt(6).bg(t.background);
+    // Title bar stays put; everything below scrolls.
+    const list = v_flex().id("mate-list").flex_1().min_h(0).pb(6).gap(2).overflow_y_scrollbar();
+    panel.child(
       h_flex()
+        .flex_none()
         .px(14)
         .pb(4)
         .items_center()
@@ -555,7 +558,7 @@ export default class MateAgents extends View {
     else if (rows.length === 0) this.hint(t, list, "No mate sessions running");
     this.projectSections(t, list, rows);
     this.inboxSection(t, list);
-    return list;
+    return panel.child(list);
   }
 }
 
