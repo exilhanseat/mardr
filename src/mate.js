@@ -71,12 +71,28 @@ export function createMate(run = runProgram) {
     /**
      * `mate workflow next <change> --json`.
      * @param {string} change
-     * @returns {Promise<{ ok?: boolean, stage?: string, problems?: { message?: string }[] } | null>}
+     * @param {string} [cwd]
+     * @returns {Promise<{ ok?: boolean, stage?: string, actions?: unknown[], problems?: { message?: string }[] } | null>}
      */
-    async workflowNext(change) {
-      const result = await run(MATE, ["workflow", "next", change, "--json"], { timeoutMs: 10000 });
+    async workflowNext(change, cwd) {
+      const result = await run(MATE, ["workflow", "next", change, "--json"], { timeoutMs: 10000, cwd });
       const parsed = parseJson(result.stdout);
       return parsed && typeof parsed === "object" ? parsed : null;
+    },
+
+    /**
+     * `mate artifact pending --json`, with its merge check.
+     * @param {string} [cwd]
+     * @returns {Promise<{ ok: true, value: PendingResult } | { ok: false, error: string }>}
+     */
+    async pending(cwd) {
+      const result = await run(MATE, ["artifact", "pending", "--json"], { timeoutMs: 30000, cwd });
+      const parsed = /** @type {Partial<PendingResult> | null} */ (parseJson(result.stdout));
+      if (result.ok && parsed && typeof parsed.companionPath === "string" && parsed.companionPath) {
+        const submitted = parsed.submitted && typeof parsed.submitted === "object" ? parsed.submitted : { stale: true, groups: [] };
+        return { ok: true, value: { companionPath: parsed.companionPath, submitted } };
+      }
+      return { ok: false, error: result.stderr.trim().split("\n").at(-1) || "mate artifact pending failed" };
     },
 
     /**
@@ -103,6 +119,38 @@ export function createMate(run = runProgram) {
     },
 
     /**
+     * Branches recorded for the change's delivery (`mate artifact link <change> --json`).
+     * @param {string} change
+     * @returns {Promise<string[]>} Empty when mate failed or nothing is recorded.
+     */
+    async deliveryBranches(change) {
+      const result = await run(MATE, ["artifact", "link", change, "--json"], { timeoutMs: 10000 });
+      const parsed = parseJson(result.stdout);
+      const entries = Array.isArray(parsed) ? parsed : [parsed];
+      /** @type {string[]} */
+      const branches = [];
+      for (const entry of entries) {
+        const deliveries = /** @type {{ record?: { deliveries?: unknown } } | null} */ (entry)?.record?.deliveries;
+        for (const d of Array.isArray(deliveries) ? deliveries : []) {
+          if (typeof d?.branch === "string" && d.branch && !branches.includes(d.branch)) branches.push(d.branch);
+        }
+      }
+      return result.ok ? branches : [];
+    },
+
+    /**
+     * Working Repository id (`repositoryId` of `mate session context`) for a directory.
+     * @param {string} dir
+     * @returns {Promise<string | null>}
+     */
+    async repositoryId(dir) {
+      const result = await run(MATE, ["session", "context", "--repo", dir, "--json"], { timeoutMs: 10000 });
+      if (!result.ok) return null;
+      const parsed = /** @type {{ repositoryId?: unknown } | null} */ (parseJson(result.stdout));
+      return typeof parsed?.repositoryId === "string" && parsed.repositoryId ? parsed.repositoryId : null;
+    },
+
+    /**
      * Working Repository root for a directory, from `mate session context`.
      * @param {string} dir
      * @returns {Promise<string | null>}
@@ -122,6 +170,13 @@ export function createMate(run = runProgram) {
  * @property {string} repository
  * @property {string} checkout The main checkout the worktree belongs to.
  * @property {string} path
+ */
+
+/**
+ * Fields of `mate artifact pending --json` this plugin reads.
+ * @typedef {object} PendingResult
+ * @property {string} companionPath
+ * @property {{ pendingBranch?: string | null, ref?: string, fetchedAt?: string | null, stale?: boolean, error?: string, groups?: any[] }} submitted
  */
 
 /** @typedef {ReturnType<typeof createMate>} Mate */

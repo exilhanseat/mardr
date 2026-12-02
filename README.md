@@ -37,7 +37,7 @@ palette ("mate agents"), or place it in a layout.
 ## Open a change at a stage
 
 ```sh
-mate cap herdr open <change> [--stage <stage>] [--here] [--json]
+mate cap herdr open <change> [--stage <stage> | --show-me] [--here] [--json]
 ```
 
 Gives the change's agent the stage's skill (`--stage apply` → `/mate-apply-change <change>`).
@@ -51,9 +51,16 @@ skill runs, asks for `--stage`. Stages: `clarify-intent`, `explore`, `propose`, 
   hooks find mate), labelled `mate.change=<change>` and `mate.opened=1`, in a new tab named `<change>` in the calling
   terminal's space (outside Herdr: the shown space). The agent starts in the change's own
   worktree, created or reused with `mate working worktree --change <change>`, so parallel changes
-  never share a checkout. The first open may wait for the worktree's install. If the worktree
+  never share a checkout. When a branch recorded for the change (`mate artifact link`) is already
+  checked out in a checkout of the repository, for example the shared one, the agent starts there
+  instead. The first open may wait for the worktree's install. If the worktree
   can't be set up, `open` fails with mate's reason and starts nothing.
   The `mate.opened` label lets the panel keep that tab's name and settled state; reuse never adds it.
+- **`--show-me`** always starts a new agent with `/mate-show-me <change>` (a browser report of
+  the change) and ignores `--stage`. When a live terminal of the change sits in a tab, the agent
+  starts as a pane in that tab, in that terminal's folder; otherwise in a new tab named
+  `<change> · show me`, where a new tab's agent starts. The terminal is labelled `mate.change=<change>` and `mate.show-me=1`, not
+  `mate.opened`; reuse never sends a stage invocation to a `mate.show-me` terminal.
 - **`--here`** starts a new agent in the shared working repository checkout instead, without a
   worktree. Reuse ignores it.
 
@@ -61,18 +68,46 @@ skill runs, asks for `--stage`. Stages: `clarify-intent`, `explore`, `propose`, 
 `path` (where the agent started) when `opened`, or an `error` field on failure. Needs Herdr (`hc`, a running herdr-core and `herdr-app`); other mate
 commands are unaffected without it.
 
+## Overview of changes and inbox
+
+```sh
+mate cap herdr overview [--fetch] [--json]
+```
+
+Run in a project folder. Prints the project's name (the Working Repository's id from
+`mate session context`, else the companion's folder name), the companion's unpublished changes (folders under
+`openspec/changes` without a dated archive), each with `stage` and `actions` from
+`mate workflow next` and the requirements its delta specs touch, and the submitted groups from
+`mate artifact pending --json`, each inbox change with `conflicts` (requirements a local change
+of another name also touches) and `sharedAreas` (repository/Area pairs a local change also
+binds, when no conflict names it). `--fetch` first fetches the inbox branch from the
+companion's remote; if that fails, the last fetched groups come back with `stale: true` and the
+command still exits 0. A failure prints `{"ok":false,"error":…}` with `--json` and exits
+non-zero.
+
 ## What the panel shows
 
-| Column  | Source                                                        |
-| ------- | ------------------------------------------------------------- |
-| project | the mate session's folder name, else the terminal's folder    |
-| change  | `change` of the session in `mate session list --json`         |
-| stage   | `stage` of `mate workflow next <change> --json` (cached 15 s) |
-| status  | Herdr's live agent status                                     |
+The panel groups its rows into one block per project, ordered by name. The block header shows how
+many of the project's agents need you (`blocked` or `done`). A block lists the project's mate
+agents first (blocked first, then by Delivery Path stage), then its unpublished changes that no
+agent works on. The ↻ in the panel header refreshes changes and the inbox.
+
+| Agent row | Source                                                        |
+| --------- | ------------------------------------------------------------- |
+| block     | the project the overview reports for the session's folder (so worktrees join their repository), else the folder name |
+| change    | `change` of the session in `mate session list --json`, else the terminal's `mate.change` label |
+| stage     | the overview's entry for the change, else `mate workflow next <change> --json` (cached 15 s) |
+| age       | how long the agent has had its status, since the panel first saw it |
+| status    | Herdr's live agent status (blocked agents show "Needs you")   |
+
+Clicking an agent row focuses its terminal. An agent row with a change has a `⋯` button; it, or a
+right-click on the row, opens the change's menu: **Focus terminal**, **Start next step: <step>**
+and **Show me**. Arrow keys move in the menu, Enter runs an entry, Escape closes it. While the
+panel connects to mate it says so; until the first overview arrives it shows "loading changes…".
 
 Only agents with a mate session are listed. A session's change is attributed by mate itself
 when a mate command that names a change (for example `mate artifact link`) runs inside the
-session; until then its row says "no change yet".
+session; until then (and without a `mate.change` label) its row says "no change yet".
 
 Besides the list, while the mod runs:
 
@@ -87,12 +122,27 @@ Besides the list, while the mod runs:
   `<change> · <stage>`, and settled once when the stage becomes `submit` or `publish`. Showing
   the tab again keeps it shown while the stage stays. Tabs opened by hand, or by `open` before
   this label existed, are left alone.
-- **Delivery section.** Submitted groups from `mate artifact pending --json --no-merge-check`,
-  run in each mate session's folder about once a minute while the window is active, or on the
-  section's ↻. Each group shows its changes and whether it is publishable or waiting for its
-  merge (`--no-merge-check` keeps it local, so "publishable" can lag; publish re-checks).
-  Clicking a publishable group copies `/mate-publish-artifact <changes>` to the clipboard.
-  Hidden when nothing is submitted.
+- **Change rows.** Every unpublished change of the project's companion that no agent works on:
+  a square icon, its next step and its stage. Clicking or right-clicking a row opens its menu:
+  **Start next step: <step>** runs `mate cap herdr open <change>` (reuses the change's tab or
+  opens one at its next stage), **Show me** runs `mate cap herdr open <change> --show-me`
+  (`/mate-show-me <change>` in a pane of the change's tab, else a new tab). Opening the menu runs
+  nothing; the row says "starting…" while a command runs, then a notification focuses the started
+  terminal on click, or shows the error.
+- **Inbox section.** Every submitted group on the inbox branch, teammates' groups first (with their
+  project when several are shown), each change with its author. Publishable groups show a
+  **Copy publish cmd** control (tooltip: the command); clicking the group copies
+  `/mate-publish-artifact <changes>` to the clipboard. Other groups show waiting for merge, held
+  (naming the changes holding it) or blocked (with each blocked change's reason). A teammate's
+  change that touches a requirement your local change also touches is marked as a conflict
+  (requirement and your change); one that only shares a repository Area carries a weaker
+  "same Area" hint. When the inbox fetch fails, the section shows when it was last fetched.
+  Hidden when nothing is submitted. When the overview fails everywhere, one notice replaces the
+  change rows and the Inbox.
+
+Change rows and the Inbox come from `mate cap herdr overview --fetch --json`, run in each mate session's
+folder about once a minute while the window is active, or on the panel header's ↻. Each run
+fetches the companion's inbox branch.
 
 Effects run only while the mod runs: with the panel closed or the window in the background,
 toasts and tab upkeep pause and the badge keeps its last value. The badge and clipboard copy

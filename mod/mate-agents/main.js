@@ -1,24 +1,36 @@
-// Herdr agents that have a mate session, with their project, change and stage. Click a row to focus its terminal.
-// Also: Dock badge, stage toasts, agent order, upkeep of tabs `mate cap herdr open` started, and a Delivery section.
+// Herdr agents that have a mate session and unpublished changes, grouped by project. Click an agent row to focus its
+// terminal; ⋯, right-click or a change row opens the change's menu. Also: Dock badge, stage toasts, agent order,
+// upkeep of tabs `mate cap herdr open` started, and the Inbox of submitted groups.
 
 import { View, div } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { Popover, v_flex, h_flex } from "gpui-base";
 import { agents, terminals, spaces, exec, run, notify, setBadge, setAgentOrder, theme, readTextFile, window } from "herdr";
 import {
+  ageText,
   agentOrder,
   attentionCount,
   buildRows,
+  clockTime,
+  firstAction,
+  inboxState,
+  markerOf,
+  markerText,
   mateRows,
-  parseDelivery,
+  nextStep,
+  mergeOverviews,
+  parseOverview,
+  projectBlocks,
   parseSessions,
   parseStage,
   publishInvocation,
   resolveMate,
   stageTransitions,
   staleChanges,
+  statusSince,
   tabUpkeep,
-  DELIVERY_POLL_MS,
+  OVERVIEW_POLL_MS,
   RESOLVE_SCRIPT,
+  STATE_TEXT,
   SESSION_LABEL,
   SESSION_POLL_MS,
 } from "./model.js";
@@ -35,13 +47,20 @@ export default class MateAgents extends View {
     this.lastOrder = null;
     this.tabNames = new Map();
     this.settled = new Map();
-    // Delivery section: null until first read; groups or an error after.
-    this.delivery = null;
-    this.deliveryError = null;
-    this.deliveryPolling = false;
+    this.shellPath = null;
+    // Changes and Inbox sections: null until the first overview; merged overviews after.
+    this.overview = null;
+    this.overviewPolling = false;
+    this.opening = new Set();
+    // Key of the row whose change menu is open, and its highlighted entry.
+    this.menuFor = null;
+    this.menuIndex = 0;
+    this.menuFocus = cx.focus_handle();
+    // When each agent got its status, by address.
+    this.since = new Map();
     this.poll(cx);
     cx.timer.every(SESSION_POLL_MS, (cx) => this.poll(cx));
-    cx.timer.every(DELIVERY_POLL_MS, (cx) => this.pollDelivery(cx, false));
+    cx.timer.every(OVERVIEW_POLL_MS, (cx) => this.pollOverview(cx, false));
   }
 
   // Finds node and mate once through the user's login shell; the app's PATH may lack them.
@@ -50,15 +69,19 @@ export default class MateAgents extends View {
     const shell = await exec("/bin/sh", ["-c", 'exec "${SHELL:-/bin/sh}" -lic "$0"', RESOLVE_SCRIPT], { timeout: 15000 });
     const head = async (path) => ((await readTextFile(path).catch(() => null)) ?? "").split("\n")[0];
     const mate = /^MATE_HERDR_MATE=(.+)$/m.exec(shell.stdout)?.[1]?.trim();
+    this.shellPath = /^MATE_HERDR_PATH=(.+)$/m.exec(shell.stdout)?.[1]?.trim() || null;
     const shebang = mate ? await head(mate) : null;
     this.mateCmd = resolveMate(shell.stdout, () => shebang);
     if (!this.mateCmd) throw new Error("mate not found on your shell's PATH");
     return this.mateCmd;
   }
 
+  // With the login shell's PATH: mate's plugin commands start `mate` and agents by name.
   async mate(args, options) {
     const { command, prefix } = await this.resolveMate();
-    return exec(command, [...prefix, ...args], { timeout: 10000, ...options });
+    const opts = { timeout: 10000, ...options };
+    if (this.shellPath) return exec("/usr/bin/env", [`PATH=${this.shellPath}`, command, ...prefix, ...args], opts);
+    return exec(command, [...prefix, ...args], opts);
   }
 
   // One poll at a time: a slow mate must not pile up processes.
@@ -76,7 +99,7 @@ export default class MateAgents extends View {
         if (sessions) {
           await this.refreshStages(sessions);
           this.upkeepTabs();
-          if (this.delivery === null && this.deliveryError === null) this.pollDelivery(cx, true);
+          if (this.overview === null) this.pollOverview(cx, true);
         }
       } catch (error) {
         this.sessions = null;
@@ -90,8 +113,8 @@ export default class MateAgents extends View {
 
   // Stages of changes that live agents work on, cached per change; a changed stage posts a toast.
   async refreshStages(sessions) {
-    const live = new Set(terminals().map((t) => t.labels?.[SESSION_LABEL]).filter(Boolean));
-    const active = [...sessions.values()].filter((s) => live.has(s.id));
+    // Changes of agent rows, which also take a terminal's `mate.change` label.
+    const active = mateRows(buildRows(agents(), terminals(), sessions, this.stages)).filter((r) => r.cwd);
     const fresh = new Map();
     for (const { change, cwd } of staleChanges(active, this.stages, Date.now())) {
       let stage = null;
@@ -112,8 +135,7 @@ export default class MateAgents extends View {
 
   // A live agent terminal whose mate session works on the change.
   agentFor(change, sessions) {
-    const agentAddresses = new Set(agents().map((a) => a.address));
-    return terminals().find((t) => agentAddresses.has(t.address) && sessions.get(t.labels?.[SESSION_LABEL])?.change === change)?.address ?? null;
+    return mateRows(buildRows(agents(), terminals(), sessions, this.stages)).find((r) => r.change === change && !r.showMe)?.address ?? null;
   }
 
   // Badge and navigation order follow live agent status, so they are set from render.
@@ -147,46 +169,78 @@ export default class MateAgents extends View {
     this.settled = settled;
   }
 
-  // Submitted groups from every project a mate session works in. One run at a time;
-  // skipped while the window is in the background unless forced.
-  pollDelivery(cx, force) {
-    if (this.deliveryPolling || !this.sessions) return;
+  // Unpublished changes and inbox groups from every project a mate session works in, the inbox
+  // fetched first. One run at a time; skipped while the window is in the background unless forced.
+  pollOverview(cx, force) {
+    if (this.overviewPolling || !this.sessions) return;
     if (!force && window()?.active === false) return;
-    this.deliveryPolling = true;
+    this.overviewPolling = true;
     const cwds = [...new Set([...this.sessions.values()].map((s) => s.cwd).filter(Boolean))];
     cx.spawn(async (cx) => {
       try {
-        const groups = new Map();
-        let error = null;
-        let spawnError = null;
-        let ran = 0;
+        const results = [];
         for (const cwd of cwds) {
           let result;
           try {
-            result = await this.mate(["artifact", "pending", "--json", "--no-merge-check"], { cwd, timeout: 30000 });
-          } catch (e) {
+            result = await this.mate(["cap", "herdr", "overview", "--fetch", "--json"], { cwd, timeout: 60000 });
+          } catch {
             // A removed worktree fails the spawn (ENOENT, blamed on node); skip that session's cwd.
-            spawnError = e;
             continue;
           }
-          ran++;
-          const parsed = result.code === 0 ? parseDelivery(result.stdout) : null;
-          if (!parsed) {
-            error = (result.stderr || "").trim().split("\n")[0] || "mate artifact pending failed";
-            break;
-          }
-          for (const group of parsed) groups.set(group.key, group);
+          const overview = result.code === 0 ? parseOverview(result.stdout) : null;
+          if (overview) results.push({ cwd, overview });
+          else results.push({ cwd, error: overviewError(result) });
         }
-        if (!error && ran === 0 && spawnError) throw spawnError;
-        this.delivery = error ? [] : [...groups.values()];
-        this.deliveryError = error;
+        if (results.length === 0 && cwds.length > 0) results.push({ cwd: "", error: "no session folder exists" });
+        this.overview = mergeOverviews(results);
       } catch (error) {
-        this.delivery = [];
-        this.deliveryError = String(error?.message ?? error);
+        this.overview = mergeOverviews([{ cwd: "", error: String(error?.message ?? error) }]);
       } finally {
-        this.deliveryPolling = false;
+        this.overviewPolling = false;
         cx.notify();
       }
+    });
+  }
+
+  // Next step: reuses the change's tab or opens one at its next stage. Show me: a report agent.
+  openChange(cx, row, showMe) {
+    this.menuFor = null;
+    if (this.opening.has(row.key)) return;
+    this.opening.add(row.key);
+    cx.spawn(async (cx) => {
+      try {
+        const args = ["cap", "herdr", "open", row.name, ...(showMe ? ["--show-me"] : []), "--json"];
+        const result = await this.mate(args, { cwd: row.cwd, timeout: 10 * 60 * 1000 });
+        if (result.code !== 0) throw new Error(overviewError(result, "mate cap herdr open failed"));
+        let opened = null;
+        try {
+          opened = JSON.parse(result.stdout);
+        } catch {
+          /* started, but no JSON */
+        }
+        const terminal = typeof opened?.terminal === "string" ? opened.terminal : null;
+        const what = showMe ? "Show me" : opened?.stage ? `Next step: ${opened.stage}` : "Next step";
+        notify({
+          title: `${row.name}: ${what} ${opened?.action === "reused" ? "sent" : "started"}`,
+          body: terminal ? `in ${terminal}; click to focus` : "",
+          level: "info",
+          ...(terminal ? { action: { name: "pane.focus", args: { terminal } } } : {}),
+        });
+      } catch (error) {
+        notify({ title: `Open ${row.name} failed`, body: String(error?.message ?? error), level: "error" });
+      } finally {
+        this.opening.delete(row.key);
+        cx.notify();
+      }
+    });
+  }
+
+  // The menu's content tracks `menuFocus`; it exists only once the open menu rendered, so focus after that.
+  openMenu(key, cx) {
+    this.menuFor = key;
+    this.menuIndex = 0;
+    cx.timer.after(30, () => {
+      if (this.menuFor === key) this.menuFocus.focus();
     });
   }
 
@@ -213,69 +267,259 @@ export default class MateAgents extends View {
     return div().size(7).mx(3).flex_none().rounded(4).bg(color);
   }
 
-  row(t, r) {
-    const detail = r.change ? [r.change, r.stage].filter(Boolean).join(" · ") : "no change yet";
+  // Row frame shared by agent and change rows: focused rows are filled, a row with its menu open is outlined.
+  frame(t, id, { focused, menuOpen }) {
     return h_flex()
-      .id(`mate-${r.address}`)
+      .id(id)
       .mx(6)
       .px(8)
       .py(5)
       .gap(8)
       .rounded(6)
       .items_center()
-      .when(r.focused, (el) => el.bg(t.selected))
-      .hover((s) => s.bg(t.hover))
+      .border(1)
+      .border_color(menuOpen ? t.muted : t.background)
+      .when(focused, (el) => el.bg(t.selected))
+      .hover((s) => s.bg(t.hover));
+  }
+
+  // The overview's entry for a change, preferring the one from the row's folder.
+  overviewChange(name, cwd) {
+    const changes = this.overview?.changes ?? [];
+    return changes.find((c) => c.name === name && c.cwd === cwd) ?? changes.find((c) => c.name === name) ?? null;
+  }
+
+  // Agent row: click focuses its terminal; with a change, ⋯ or right-click opens the change's menu.
+  row(t, r) {
+    const key = `agent-${r.address}`;
+    const entry = r.change ? this.overviewChange(r.change, r.cwd) : null;
+    const stage = entry?.stage ?? r.stage;
+    const since = this.since.get(r.address)?.since;
+    const age = since ? ageText(Date.now() - since) : null;
+    const detail = [r.showMe ? "show me" : r.change ? stage || "stage unknown" : null, age].filter(Boolean).join(" · ");
+    const title = r.change
+      ? div().truncate().text_size(12.5).text_color(t.foreground).child(r.change)
+      : div()
+          .id(`mate-nochange-${r.address}`)
+          .truncate()
+          .text_size(12.5)
+          .text_color(t.dim)
+          .tooltip("mate links a change once a mate command naming it runs in this session")
+          .child("no change yet");
+    const right = this.opening.has(key) ? "starting…" : r.status === "blocked" ? null : r.status;
+    const el = this.frame(t, `mate-${r.address}`, { focused: r.focused, menuOpen: this.menuFor === key })
       .on_click(() => run("pane.focus", { terminal: r.address }))
       .child(this.status(t, r.status))
+      .child(v_flex().flex_1().min_w(0).child(title).child(div().truncate().text_size(11).text_color(t.muted).child(detail || " ")))
+      .when(Boolean(right), (el) => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child(right)));
+    // Reports (show me) have no menu: the change's actions belong to its agent.
+    if (!r.change || !r.cwd || r.showMe) return el;
+    el.on_mouse_down("right", (_, cx) => {
+      this.openMenu(key, cx);
+      cx.notify();
+    });
+    const button = div()
+      .id(`mate-menu-button-${r.address}`)
+      .flex_none()
+      .px(4)
+      .rounded(4)
+      .text_size(13)
+      .text_color(t.muted)
+      .hover((s) => s.bg(t.hover))
+      .tooltip("Actions for this change")
+      .accessibility_label(`Actions for ${r.change}`)
+      .on_click((_, cx) => cx.stop_propagation())
+      .child("⋯");
+    const target = { key, name: r.change, cwd: r.cwd };
+    return el.child(this.changeMenu(t, target, button, nextStep(entry?.actions ?? [], stage), r.address));
+  }
+
+  // Change row (no agent works on it): click or right-click opens its menu; nothing runs by itself.
+  changeRow(t, c) {
+    const step = nextStep(c.actions, c.stage);
+    const chip = div()
+      .flex_none()
+      .px(5)
+      .h(16)
+      .rounded(4)
+      .border(1)
+      .border_color(t.border ?? t.dim)
+      .text_size(10)
+      .text_color(t.muted)
+      .flex()
+      .items_center()
+      .child(this.opening.has(c.key) ? "starting…" : c.stage ?? "?");
+    const trigger = this.frame(t, `mate-change-${c.key}`, { focused: false, menuOpen: this.menuFor === c.key })
+      .on_mouse_down("right", (_, cx) => {
+        this.openMenu(c.key, cx);
+        cx.notify();
+      })
+      .child(div().size(8).mx(3).flex_none().rounded(2).border(1.5).border_color(t.muted))
       .child(
         v_flex()
           .flex_1()
           .min_w(0)
-          .child(div().truncate().text_size(12.5).text_color(t.foreground).child(r.project || r.address))
-          .child(div().truncate().text_size(11).text_color(r.change ? t.muted : t.dim).child(detail)),
+          .child(div().truncate().text_size(12.5).text_color(t.foreground).child(c.name))
+          .child(div().truncate().text_size(11).text_color(t.muted).child(step.invocation ? `next: ${step.invocation}` : firstAction(c.actions) || "no next action")),
       )
-      .child(div().flex_none().text_size(10.5).text_color(t.dim).child(r.status));
+      .child(chip);
+    return this.changeMenu(t, c, trigger, step, null);
   }
 
-  deliverySection(t, list) {
-    const groups = this.delivery ?? [];
-    if (!this.deliveryError && groups.length === 0) return;
-    list.child(
-      h_flex()
-        .px(14)
-        .pt(10)
-        .pb(4)
-        .items_center()
-        .child(div().flex_1().text_size(11).text_color(t.dim).child("delivery"))
-        .child(
-          div()
-            .id("mate-delivery-refresh")
-            .px(4)
-            .rounded(4)
-            .text_size(11)
-            .text_color(t.dim)
-            .hover((s) => s.bg(t.hover))
-            .on_click((_, cx) => this.pollDelivery(cx, true))
-            .child(this.deliveryPolling ? "…" : "↻"),
-        ),
-    );
-    if (this.deliveryError) {
-      list.child(div().mx(6).px(8).py(4).rounded(6).bg(t.blocked + "1a").text_size(11).text_color(t.muted).child(`delivery unavailable: ${this.deliveryError}`));
-      return;
+  // Change menu: focus the agent (agent rows), the next step, show me. Opening it runs nothing.
+  // Keys: up/down move, Enter runs, Escape closes (the Popover handles Escape).
+  changeMenu(t, target, trigger, step, terminal) {
+    const entries = [];
+    if (terminal) entries.push({ id: "focus", label: "Focus terminal", tooltip: `Go to ${terminal}`, run: () => run("pane.focus", { terminal }) });
+    entries.push({
+      id: "next",
+      label: step.label ? `Start next step: ${step.label}` : "Start next step",
+      tooltip: step.invocation ? `Runs ${step.invocation} ${target.name}` : `Runs mate cap herdr open ${target.name}`,
+      run: (cx) => this.openChange(cx, target, false),
+    });
+    entries.push({ id: "show-me", label: "Show me", tooltip: `Report on this change (/mate-show-me ${target.name})`, run: (cx) => this.openChange(cx, target, true) });
+    const open = this.menuFor === target.key;
+    const pick = (entry, cx) => {
+      this.menuFor = null;
+      entry.run(cx);
+      cx.notify();
+    };
+    const menu = v_flex()
+      .p(4)
+      .gap(2)
+      .min_w(200)
+      .rounded(6)
+      .border(1)
+      .border_color(t.border ?? t.dim)
+      .bg(t.background)
+      .role("menu")
+      .accessibility_label(`Actions for ${target.name}`)
+      .track_focus(this.menuFocus)
+      .on_key_down((event, cx) => {
+        if (event.key === "down" || event.key === "up") {
+          const step = event.key === "down" ? 1 : -1;
+          this.menuIndex = (this.menuIndex + step + entries.length) % entries.length;
+          cx.notify();
+        } else if (event.key === "enter") {
+          pick(entries[Math.min(this.menuIndex, entries.length - 1)], cx);
+        } else if (event.key === "escape") {
+          this.menuFor = null;
+          cx.notify();
+        }
+      });
+    entries.forEach((entry, index) => {
+      menu.child(
+        div()
+          .id(`mate-menu-${entry.id}-${target.key}`)
+          .px(10)
+          .py(5)
+          .rounded(4)
+          .text_size(12)
+          .text_color(t.foreground)
+          .role("menu_item")
+          .accessibility_label(entry.label)
+          .tooltip(entry.tooltip)
+          .when(open && this.menuIndex === index, (el) => el.bg(t.hover))
+          .hover((s) => s.bg(t.hover))
+          .on_click((_, cx) => pick(entry, cx))
+          .child(entry.label),
+      );
+    });
+    return Popover.new(`mate-menu-${target.key}`)
+      .open(open)
+      .on_open_change((isOpen, cx) => {
+        if (isOpen) this.openMenu(target.key, cx);
+        else if (this.menuFor === target.key) this.menuFor = null;
+        cx.notify();
+      })
+      .trigger(trigger)
+      .content(menu);
+  }
+
+  header(t, list, title, extra) {
+    const head = h_flex().px(14).pt(10).pb(4).gap(6).items_center().child(div().text_size(11).text_color(t.dim).child(title));
+    if (extra) head.child(div().text_size(11).text_color(t.blocked).child(extra));
+    list.child(head);
+  }
+
+  notice(t, list, text) {
+    list.child(div().mx(6).px(8).py(4).rounded(6).bg(t.blocked + "1a").text_size(11).text_color(t.muted).child(text));
+  }
+
+  hint(t, list, text) {
+    list.child(div().px(14).py(6).text_size(12).text_color(t.dim).child(text));
+  }
+
+  // One block per project: its agents (blocked first), then its changes no agent works on.
+  projectSections(t, list, rows) {
+    const overview = this.overview && !this.overview.error ? this.overview : null;
+    for (const block of projectBlocks(rows, overview)) {
+      this.header(t, list, block.project, block.attention > 0 ? `· ${block.attention} need${block.attention === 1 ? "s" : ""} you` : null);
+      for (const r of block.agents) list.child(this.row(t, r));
+      for (const c of block.changes) list.child(this.changeRow(t, c));
     }
-    for (const group of groups) {
+    if (this.sessions && this.overview === null) this.hint(t, list, "loading changes…");
+    // One notice for the whole overview; the Inbox stays hidden then.
+    if (this.overview?.error) this.notice(t, list, `changes and inbox unavailable: ${this.overview.error}`);
+  }
+
+  inboxSection(t, list) {
+    const overview = this.overview;
+    if (!overview || overview.error || overview.groups.length === 0) return;
+    this.header(t, list, "inbox", null);
+    for (const s of overview.stale) {
+      const at = clockTime(s.fetchedAt);
+      const where = overview.multi ? `${s.project}: ` : "";
+      list.child(div().px(14).pb(2).text_size(10.5).text_color(t.dim).child(`${where}fetch failed; ${at ? `last fetched ${at}` : "never fetched"}`));
+    }
+    for (const group of overview.groups) {
+      const state = inboxState(group);
+      const publishable = state === "publishable";
+      const rows = v_flex().flex_1().min_w(0);
+      if (overview.multi) rows.child(div().text_size(10.5).text_color(t.dim).child(group.project));
+      for (const c of group.changes) {
+        const marker = markerOf(c);
+        const mark = markerText(c);
+        rows.child(
+          h_flex()
+            .gap(6)
+            .min_w(0)
+            .child(div().truncate().text_size(12.5).text_color(t.foreground).child(c.name))
+            .child(div().flex_none().text_size(11).text_color(t.muted).child(c.origin === "yours" ? "you" : c.author ?? "?")),
+        );
+        if (c.blocked) rows.child(div().truncate().text_size(10.5).text_color(t.blocked).child(`blocked: ${c.blocked}`));
+        if (mark) rows.child(div().truncate().text_size(10.5).text_color(marker === "conflict" ? t.blocked : t.dim).child(mark));
+      }
+      if (state === "held") rows.child(div().truncate().text_size(10.5).text_color(t.dim).child(`held by ${group.heldBy.join(", ")}`));
+      const status = publishable
+        ? div()
+            .id(`mate-copy-${group.key}`)
+            .flex_none()
+            .px(6)
+            .h(18)
+            .rounded(5)
+            .border(1)
+            .border_color(t.done ?? t.foreground)
+            .text_size(10.5)
+            .text_color(t.done ?? t.foreground)
+            .flex()
+            .items_center()
+            .tooltip(publishInvocation(group))
+            .accessibility_label(`Copy ${publishInvocation(group)}`)
+            .child("Copy publish cmd")
+        : div().flex_none().text_size(10.5).text_color(state === "blocked" ? t.blocked : t.dim).child(STATE_TEXT[state]);
       list.child(
         h_flex()
-          .id(`mate-delivery-${group.key}`)
+          .id(`mate-inbox-${group.key}`)
           .mx(6)
           .px(8)
           .py(5)
           .gap(8)
           .rounded(6)
           .items_center()
-          .when(group.publishable, (el) => el.hover((s) => s.bg(t.hover)).on_click((_, cx) => this.copyPublish(cx, group)))
-          .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.foreground).child(group.changes.join(", ")))
-          .child(div().flex_none().text_size(10.5).text_color(group.publishable ? t.done ?? t.foreground : t.dim).child(group.publishable ? "publishable" : "waiting for merge")),
+          .when(publishable, (el) => el.hover((s) => s.bg(t.hover)).on_click((_, cx) => this.copyPublish(cx, group)))
+          .child(rows)
+          .child(status),
       );
     }
   }
@@ -283,15 +527,45 @@ export default class MateAgents extends View {
   render(_cx) {
     const t = theme();
     const rows = mateRows(buildRows(agents(), terminals(), this.sessions, this.stages));
+    this.since = statusSince(this.since, rows, Date.now());
     this.applyAttention(rows);
     const list = v_flex().size_full().py(6).gap(2).bg(t.background);
-    list.child(div().px(14).pb(4).text_size(11).text_color(t.dim).child("mate agents"));
-    if (this.mateError) {
-      list.child(div().mx(6).px(8).py(4).rounded(6).bg(t.blocked + "1a").text_size(11).text_color(t.muted).child(`mate unavailable: ${this.mateError}`));
-    }
-    if (rows.length === 0 && !this.mateError) list.child(div().px(14).py(6).text_size(12).text_color(t.dim).child("No mate sessions running"));
-    for (const r of rows) list.child(this.row(t, r));
-    this.deliverySection(t, list);
+    list.child(
+      h_flex()
+        .px(14)
+        .pb(4)
+        .items_center()
+        .child(div().flex_1().text_size(11).text_color(t.dim).child("mate agents"))
+        .child(
+          div()
+            .id("mate-refresh")
+            .px(4)
+            .rounded(4)
+            .text_size(11)
+            .text_color(t.dim)
+            .tooltip("Refresh changes and inbox (fetches the inbox)")
+            .accessibility_label("Refresh changes and inbox")
+            .hover((s) => s.bg(t.hover))
+            .on_click((_, cx) => this.pollOverview(cx, true))
+            .child(this.overviewPolling ? "…" : "↻"),
+        ),
+    );
+    if (this.mateError) this.notice(t, list, `mate unavailable: ${this.mateError}`);
+    else if (this.sessions === null) this.hint(t, list, "Connecting to mate…");
+    else if (rows.length === 0) this.hint(t, list, "No mate sessions running");
+    this.projectSections(t, list, rows);
+    this.inboxSection(t, list);
     return list;
   }
+}
+
+// First line of a failed mate run: its JSON `error`, else stderr.
+function overviewError(result, fallback = "mate cap herdr overview failed") {
+  try {
+    const error = JSON.parse(result.stdout)?.error;
+    if (typeof error === "string" && error) return error;
+  } catch {
+    /* not JSON */
+  }
+  return (result.stderr || "").trim().split("\n").at(-1) || fallback;
 }

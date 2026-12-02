@@ -80,6 +80,7 @@ export function createHc(run = runProgram) {
  * @typedef {object} HcTerminal
  * @property {string} address
  * @property {string} [state] `live` or `finished`.
+ * @property {string} [cwd]
  * @property {string} [agent] Program name, e.g. `claude-code`.
  * @property {string} [status] Agent status word (`idle`, `working`, `blocked`, `done`); absent for non-agents.
  */
