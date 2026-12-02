@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 
 import { runInstallMod } from "./commands/install-mod.js";
 import { runOpen } from "./commands/open.js";
+import { runOverview } from "./commands/overview.js";
 
 /** Command substring marking this plugin's hook groups as Mate-managed. */
 export const HOOK_MARKER = "--mate-herdr-hook";
@@ -73,6 +74,11 @@ export default function createPlugin(_config, _host) {
         name: "open",
         description: "Open or reuse the change's Herdr tab and start its agent at a mate stage.",
         run: (/** @type {string[]} */ argv) => runOpen(argv),
+      },
+      {
+        name: "overview",
+        description: "Unpublished changes and submitted inbox groups of the project's companion, with conflict markers.",
+        run: (/** @type {string[]} */ argv) => runOverview(argv),
       },
     ],
   };
