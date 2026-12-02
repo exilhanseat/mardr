@@ -14,6 +14,7 @@ session.
 | [Background effects](#while-the-panel-runs) | Dock badge for agents that need you, toasts when a change moves stage, agent navigation order, tab names that follow the stage. |
 | [`mate cap herdr open`](#open-a-change-mate-cap-herdr-open) | Opens or reuses the change's tab and hands its agent the stage's skill; starts new agents in the change's own worktree; `--show-me` starts a report agent. |
 | [`mate cap herdr overview`](#overview-mate-cap-herdr-overview) | JSON of a project's unpublished changes and inbox groups, with requirement conflicts; what the panel reads. |
+| [`+` menu entries](#install) | "Mate · Claude Code" and "Mate · OpenCode" under "Start an agent" in Herdr's `+` menu: one click starts `mate claude` or `mate opencode` in a new tab of the active space. |
 | [Session hooks](#session-hooks) | Registers agent sessions started in Herdr terminals with mate and labels their terminals, so the panel and `open` can find them. |
 
 ## Install
@@ -29,10 +30,21 @@ npm_config_allow_git=root mate plugin install "mate-plugin-herdr@github:exilhans
 mate wrap                      # projects the hooks into this repository's .claude settings
                                # rerun install + wrap after upgrading, to pick up new hooks
 mate cap herdr install-mod     # copies the panel to ~/.config/herdr-app/mods/mate-agents
+                               # and adds the + menu entries to ~/.config/herdr-app/programs.json
 ```
 
-`install-mod` honours `HERDR_APP_HOME` and accepts `--json`. Open the panel from Herdr's command
-palette ("mate agents"), or place it in a layout. Rerun `install-mod` after upgrading the plugin.
+`install-mod` honours `HERDR_APP_HOME` and accepts `--json` (`{ ok, path, programs: { path, entries } }`).
+Open the panel from Herdr's command palette ("mate agents"), or place it in a layout. Rerun
+`install-mod` after upgrading the plugin.
+
+`install-mod` also merges two entries into Herdr's `programs.json`: `mate-claude` ("Mate · Claude
+Code", runs `mate claude`) and `mate-opencode` ("Mate · OpenCode", runs `mate opencode`), with
+Herdr's Claude and OpenCode icons. Herdr lists them under "Start an agent" in its `+` menu, greyed
+"not installed" when `mate` is not on your login shell's `PATH`. Every other entry and key in the file
+is kept; a missing file is created. Each install rewrites the two mate entries, so edits you make to
+them by hand are lost. An invalid `programs.json` is left untouched and `install-mod` exits non-zero
+naming it. A `mate claude` session started from the menu shows up in the panel through the session
+hooks; `mate opencode` sessions do not appear in the panel yet.
 
 Needs Herdr (`hc`, a running herdr-core and `herdr-app`) for everything but the hooks' no-op path.
 
@@ -215,8 +227,9 @@ Outside Herdr the hooks do nothing, and they never block a session.
 ## Uninstall
 
 Remove the `mate-plugin-herdr` entry from the companion's `.mate/config/framework.yaml`
-`plugins:` list, run `mate install` and `mate wrap`, and delete
-`~/.config/herdr-app/mods/mate-agents`.
+`plugins:` list, run `mate install` and `mate wrap`, delete
+`~/.config/herdr-app/mods/mate-agents`, and remove the `mate-claude` and `mate-opencode` keys from
+`programs` in `~/.config/herdr-app/programs.json`.
 
 ## Develop
 
