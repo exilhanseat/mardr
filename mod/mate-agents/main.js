@@ -13,6 +13,7 @@ import {
   clockTime,
   firstAction,
   inboxState,
+  lacksHerdrPlugin,
   markerOf,
   markerText,
   mateRows,
@@ -179,6 +180,7 @@ export default class MateAgents extends View {
     cx.spawn(async (cx) => {
       try {
         const results = [];
+        let unplugged = 0;
         for (const cwd of cwds) {
           let result;
           try {
@@ -188,10 +190,11 @@ export default class MateAgents extends View {
             continue;
           }
           const overview = result.code === 0 ? parseOverview(result.stdout) : null;
-          if (overview) results.push({ cwd, overview });
+          if (!overview && lacksHerdrPlugin(result)) unplugged += 1;
+          else if (overview) results.push({ cwd, overview });
           else results.push({ cwd, error: overviewError(result) });
         }
-        if (results.length === 0 && cwds.length > 0) results.push({ cwd: "", error: "no session folder exists" });
+        if (results.length === 0 && cwds.length > unplugged) results.push({ cwd: "", error: "no session folder exists" });
         this.overview = mergeOverviews(results);
       } catch (error) {
         this.overview = mergeOverviews([{ cwd: "", error: String(error?.message ?? error) }]);

@@ -230,6 +230,15 @@ export function tabUpkeep(rows, agents, terminals, spaces, settledMemo) {
  */
 
 /**
+ * A failed mate run whose folder's companion does not declare this plugin, so `cap herdr` is not mounted there.
+ * Not an error: that folder simply has no Changes or Inbox to show.
+ * @param {{ stderr?: string }} result
+ */
+export function lacksHerdrPlugin(result) {
+  return /unknown capability command: herdr\b/.test(result.stderr ?? "");
+}
+
+/**
  * `mate cap herdr overview --json`.
  * @param {string} stdout
  * @returns {Overview | null} null when the output is not a successful overview.

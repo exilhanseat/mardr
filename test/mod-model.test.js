@@ -11,6 +11,7 @@ import {
   clockTime,
   firstAction,
   inboxState,
+  lacksHerdrPlugin,
   markerOf,
   markerText,
   mergeOverviews,
@@ -330,4 +331,11 @@ test("show-me agents are marked and listed after the project's other agents", ()
   assert.deepEqual(rows.map((r) => [r.address, r.showMe, r.change]), [["t2", true, "add-x"], ["t1", false, "add-x"]]);
   const [block] = projectBlocks(rows, null);
   assert.deepEqual(block.agents.map((a) => a.address), ["t1", "t2"]);
+});
+
+test("lacksHerdrPlugin spots a folder whose companion does not declare the plugin", () => {
+  assert.equal(lacksHerdrPlugin({ stderr: "mate: unknown capability command: herdr\nWrong or unclear? Run: …" }), true);
+  assert.equal(lacksHerdrPlugin({ stderr: "mate: unknown capability command: herdrx" }), false);
+  assert.equal(lacksHerdrPlugin({ stderr: "boom" }), false);
+  assert.equal(lacksHerdrPlugin({}), false);
 });
