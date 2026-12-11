@@ -1,8 +1,8 @@
-# mate-plugin-herdr
+# mardr
 
-Opt-in [mate](https://github.com/uniqbit-ag/mate-cli) plugin that connects mate sessions with
-Herdr terminals. Herdr is optional: without it the plugin does nothing and never blocks a
-session.
+mardr (npm package `mate-plugin-herdr`) is an opt-in [mate](https://github.com/uniqbit-ag/mate-cli)
+plugin that connects mate sessions with Herdr terminals. Herdr is optional: without it the plugin
+does nothing and never blocks a session.
 
 ## What it does
 
